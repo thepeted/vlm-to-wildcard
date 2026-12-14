@@ -13,7 +13,7 @@ cp .env.example .env   # set UNSLOTH_API_KEY for this macOS account's Studio
 
 Unsloth Studio (on this Mac) and ComfyUI (default `http://192.168.1.84:8189/`) must already be running. The tool does not start either of them. If the configured model is not loaded, the tool loads it in Studio. It only uses models that Studio lists and never downloads one.
 
-Environment variables (values in `.env` override the shell):
+Environment variables (values in `.env` override the shell; at start-up the CLI prints where `UNSLOTH_API_KEY` came from):
 
 | Variable | Default | |
 |---|---|---|
@@ -34,10 +34,12 @@ Run runs/stock-pose/20261214-140856: 5 to process
 ...
 ```
 
-- Images (jpg, jpeg, png, webp, tif, tiff, avif, gif) are processed in filename order. EXIF orientation is applied, and each image is downscaled to a 1024 px long edge before it goes to the VLM.
+- Relative paths given to the CLI resolve against the directory you ran the command from.
+- Images (jpg, jpeg, png, webp, tif, tiff, avif, gif) are processed in filename order. Other files are listed as skipped. EXIF orientation is applied, and each image is downscaled to a 1024 px long edge before it goes to the VLM.
 - Output goes to `runs/<input-folder-name>/<YYYYMMDD-HHMMSS>[-label]/`. That folder holds one `<image-stem>.png` per image and a `manifest.json`. The tool rewrites the manifest after every item.
-- If an item fails, its error is recorded and the run continues. Exit code: 0 if all items are ok, 2 if some items errored, 1 on a fatal error (for example a service is unavailable or the config is invalid).
-- Ctrl-C stops after the current item. Use `--resume` to finish the run later.
+- If an item fails, its error is recorded and the run continues. If the model that answered is not the configured model (another Studio session may have switched it), the item fails. Progress shows `(truncated)` when the VLM stopped at `max_tokens`.
+- Exit code: 0 if all items are ok, 2 if some items errored, 1 on a fatal error (for example a service is unavailable or the config is invalid), 130 if interrupted.
+- Ctrl-C cancels promptly. The in-flight VLM request is aborted. The ComfyUI prompt is removed from the queue and interrupted. The current item stays `pending`, keeping its fragment if it already has one. If you cancel before the run starts, no run folder is created. Use `--resume` to finish the run later.
 - `--resume` uses the config stored in the run's manifest. It retries items that are pending or errored, items whose PNG was deleted, and images added to the folder since the run. If an item already has a fragment and only its render failed, the tool renders it again without describing the image again.
 
 ## Run config (`configs/*.json`)
@@ -56,9 +58,9 @@ The run fails at start-up if the config is invalid. When the tool reads the temp
 
 ## Manifest
 
-`manifest.json` contains `sourceDir`, `label`, `configFile`, `config` (the snapshot) and `workflow`. It also has one entry in `items` per source image:
+`manifest.json` contains `status` (`running` | `complete` | `interrupted`), `createdAt`, `updatedAt`, `finishedAt`, `sourceDir`, `label`, `configFile`, `config` (the snapshot), `workflow` and `studio` (the model and quant loaded at the start of the last pass). It also has one entry in `items` per source image:
 
-`filename`, `bucket` (always `portrait` in milestone A), `status` (`pending` | `ok` | `error`), `raw` (the VLM output), `fragment` (`raw` collapsed to a single line), `prompt` (the full prompt sent to ComfyUI), `image` (the PNG filename, set once saved), `error`, `errorStage`, `finishReason`, `describeMs`, `renderMs`.
+`filename`, `bucket` (always `portrait` in milestone A), `width` and `height` (source size after EXIF orientation), `status` (`pending` | `ok` | `error`), `raw` (the VLM output), `fragment` (`raw` collapsed to a single line), `prompt` (the full prompt sent to ComfyUI), `image` (the PNG filename, set once saved), `error`, `errorStage`, `finishReason`, `model` (as reported by Studio), `promptId` (the ComfyUI prompt id), `describeMs`, `renderMs`.
 
 ## Development
 

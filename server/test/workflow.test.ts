@@ -60,4 +60,9 @@ describe('comfy error text', () => {
     };
     expect(historyErrorText(status)).toBe('node 6 (KSampler): torch.OutOfMemoryError: CUDA out of memory');
   });
+
+  it('reports an interrupted execution', () => {
+    const status = { status_str: 'error', messages: [['execution_interrupted', { node_id: '6', node_type: 'KSampler', executed: [] }]] };
+    expect(historyErrorText(status)).toBe('execution interrupted at node 6 (KSampler)');
+  });
 });

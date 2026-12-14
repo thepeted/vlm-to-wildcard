@@ -23,8 +23,16 @@ let envLoaded = false;
 export function loadDotEnv(path = join(ROOT, '.env')): void {
   if (envLoaded) return;
   envLoaded = true;
-  if (existsSync(path)) Object.assign(process.env, parseEnv(readFileSync(path, 'utf8')));
+  const fromShell = Boolean(process.env.UNSLOTH_API_KEY);
+  const parsed = existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {};
+  Object.assign(process.env, parsed);
+  apiKeySource = parsed.UNSLOTH_API_KEY ? `.env${fromShell ? ' (overriding the shell)' : ''}` : fromShell ? 'shell environment' : null;
 }
+
+let apiKeySource: string | null = null;
+
+/** Where UNSLOTH_API_KEY came from (never its value), for start-up logging. */
+export const unslothKeySource = () => apiKeySource;
 
 export function serviceSettings(env: NodeJS.ProcessEnv = process.env): ServiceSettings {
   let url = env.COMFY_URL || 'http://192.168.1.84:8189/';

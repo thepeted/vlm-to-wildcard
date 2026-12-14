@@ -1,3 +1,4 @@
+import { AbortedError, withTimeout } from '../abort.ts';
 import type { ServiceSettings } from '../env.ts';
 import { dataUrl, type ModelImage } from '../images.ts';
 
@@ -8,13 +9,14 @@ export class StudioError extends Error {}
 
 export interface StudioModel {
   id: string;
-  loaded: boolean;
   quant: string | null;
 }
 
 export interface LoadInfo {
   model: string;
-  ms: number;
+  quant: string | null;
+  /** Load time in ms, or null when the model was already active. */
+  loadMs: number | null;
   warnings: string[];
 }
 
@@ -31,11 +33,13 @@ export interface ChatRequest {
   text: string;
   image: ModelImage;
   sampling: Sampling;
+  signal?: AbortSignal;
 }
 
 export interface ChatResult {
   content: string;
-  ms: number;
+  /** The model Studio says answered (another session may have switched it). */
+  model: string | null;
   finishReason: string | null;
 }
 
@@ -87,13 +91,14 @@ export class StudioClient {
   }
 
   /** Re-probe once if the cached instance refuses the connection or the key (Studio may have moved port). */
-  private async fetch(path: string, init: RequestInit = {}, timeoutMs = 6000): Promise<Response> {
+  private async fetch(path: string, init: RequestInit = {}, timeoutMs = 6000, signal?: AbortSignal): Promise<Response> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const base = await this.baseUrl();
       let res: Response;
       try {
-        res = await fetch(`${base}${path}`, { ...init, headers: this.headers((init.headers ?? {}) as Json), signal: AbortSignal.timeout(timeoutMs) });
+        res = await fetch(`${base}${path}`, { ...init, headers: this.headers((init.headers ?? {}) as Json), signal: withTimeout(timeoutMs, signal) });
       } catch (err) {
+        if (signal?.aborted) throw new AbortedError();
         const reason = describeErr(err);
         if (reason === 'timed out') throw new StudioError(`Studio did not answer ${path} within ${Math.round(timeoutMs / 1000)} s`);
         this.base = null;
@@ -127,7 +132,7 @@ export class StudioClient {
     const res = await this.fetch('/v1/models');
     if (!res.ok) throw await this.errorOf(res);
     const body = (await res.json()) as { data?: Json[] };
-    return (body.data ?? []).map((m) => ({ id: String(m.id), loaded: Boolean(m.loaded), quant: str(m.quant) }));
+    return (body.data ?? []).map((m) => ({ id: String(m.id), quant: str(m.quant) }));
   }
 
   async activeModel(): Promise<string | null> {
@@ -137,13 +142,13 @@ export class StudioClient {
   }
 
   /** Load a model unless it is already active. Only models Studio advertises (never downloads). */
-  async ensureLoaded(modelId: string): Promise<LoadInfo | null> {
+  async ensureLoaded(modelId: string): Promise<LoadInfo> {
     const models = await this.models();
     const entry = models.find((m) => m.id === modelId);
     if (!entry) {
       throw new StudioError(`Studio does not advertise model ${modelId} (available: ${models.map((m) => m.id).join(', ') || 'none'})`);
     }
-    if ((await this.activeModel()) === modelId) return null;
+    if ((await this.activeModel()) === modelId) return { model: modelId, quant: entry.quant, loadMs: null, warnings: [] };
     const started = Date.now();
     const request = {
       model_path: entry.id,
@@ -161,11 +166,10 @@ export class StudioClient {
       if (typeof v === 'string' && v) warnings.push(`${key}: ${v}`);
     }
     if (r.is_vision === false) warnings.push(`${modelId} loaded without vision support`);
-    return { model: str(r.model) ?? entry.id, ms: Date.now() - started, warnings };
+    return { model: str(r.model) ?? entry.id, quant: entry.quant, loadMs: Date.now() - started, warnings };
   }
 
   async chat(req: ChatRequest): Promise<ChatResult> {
-    const started = Date.now();
     const messages: unknown[] = [];
     if (req.system?.trim()) messages.push({ role: 'system', content: req.system });
     messages.push({
@@ -176,12 +180,12 @@ export class StudioClient {
       ],
     });
     const body = { model: 'default', messages, stream: false, enable_tools: false, enable_thinking: false, ...req.sampling };
-    const res = await this.fetch('/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, this.cfg.timeoutMs);
+    const res = await this.fetch('/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, this.cfg.timeoutMs, req.signal);
     if (!res.ok) throw await this.errorOf(res);
-    const data = (await res.json()) as { choices?: { message?: { content?: unknown }; finish_reason?: string | null }[] };
+    const data = (await res.json()) as { model?: unknown; choices?: { message?: { content?: unknown }; finish_reason?: string | null }[] };
     const choice = data.choices?.[0];
     const content = choice?.message?.content;
     if (typeof content !== 'string') throw new StudioError('Studio returned no message content');
-    return { content, ms: Date.now() - started, finishReason: choice?.finish_reason ?? null };
+    return { content, model: str(data.model), finishReason: choice?.finish_reason ?? null };
   }
 }

@@ -5,12 +5,21 @@ import type { ServiceSettings } from './env.ts';
 import { prepareForModel } from './images.ts';
 import { StudioClient } from './studio/client.ts';
 
+export interface Preflight {
+  /** Lines worth showing the user. */
+  info: string[];
+  studio: { model: string; quant: string | null } | null;
+}
+
 /** What the pipeline needs from the outside world. Faked in tests. */
 export interface Services {
-  /** Check both services answer and load the VLM if needed. Throws with a clear message if not. Returns info lines. */
-  preflight(config: ResolvedConfig): Promise<string[]>;
-  describe(imagePath: string, config: ResolvedConfig): Promise<{ raw: string; finishReason: string | null }>;
-  render(prompt: string, seed: number, bucket: Bucket): Promise<Buffer>;
+  /** Absolute path of the ComfyUI workflow file used for renders. */
+  readonly workflowFile: string;
+  /** Check both services answer and load the VLM if needed. Throws with a clear message if not. */
+  preflight(config: ResolvedConfig, signal?: AbortSignal): Promise<Preflight>;
+  describe(imagePath: string, config: ResolvedConfig, signal?: AbortSignal): Promise<{ raw: string; finishReason: string | null; model: string | null }>;
+  /** Throws AbortedError on abort (after cancelling the ComfyUI prompt); ComfyError carries the promptId if one was issued. */
+  render(prompt: string, seed: number, bucket: Bucket, signal?: AbortSignal): Promise<{ png: Buffer; promptId: string }>;
 }
 
 export function createServices(settings: ServiceSettings): Services {
@@ -19,24 +28,27 @@ export function createServices(settings: ServiceSettings): Services {
   const base = loadBaseWorkflow(settings.comfy.workflow);
 
   return {
-    async preflight(config) {
+    workflowFile: settings.comfy.workflow,
+
+    async preflight(config, signal) {
       const info: string[] = [];
-      const stats = await comfy.systemStats().catch((err: Error) => {
-        throw new Error(`ComfyUI unavailable: ${err.message}`);
+      const stats = await comfy.systemStats(signal).catch((err: Error) => {
+        throw err.name === 'AbortedError' ? err : new Error(`ComfyUI unavailable: ${err.message}`);
       });
       info.push(`ComfyUI ${stats.version} at ${settings.comfy.url} (${stats.devices.join(', ') || 'no devices listed'})`);
       try {
         const url = await studio.baseUrl();
         const load = await studio.ensureLoaded(config.model);
-        info.push(load ? `Studio at ${url}: loaded ${load.model} in ${(load.ms / 1000).toFixed(1)}s` : `Studio at ${url}: ${config.model} already loaded`);
-        for (const w of load?.warnings ?? []) info.push(`Studio warning: ${w}`);
+        const what = `${load.model}${load.quant ? ` (${load.quant})` : ''}`;
+        info.push(load.loadMs === null ? `Studio at ${url}: ${what} already loaded` : `Studio at ${url}: loaded ${what} in ${(load.loadMs / 1000).toFixed(1)}s`);
+        for (const w of load.warnings) info.push(`Studio warning: ${w}`);
+        return { info, studio: { model: load.model, quant: load.quant } };
       } catch (err) {
         throw new Error(`Unsloth Studio unavailable: ${(err as Error).message}`);
       }
-      return info;
     },
 
-    async describe(imagePath, config) {
+    async describe(imagePath, config, signal) {
       const image = await prepareForModel(imagePath, 1024);
       const sampling = {
         temperature: config.temperature,
@@ -45,13 +57,13 @@ export function createServices(settings: ServiceSettings): Services {
         ...(config.top_k !== undefined ? { top_k: config.top_k } : {}),
         ...(config.seed !== undefined ? { seed: config.seed } : {}),
       };
-      const res = await studio.chat({ system: config.systemPrompt, text: config.instruction, image, sampling });
-      return { raw: res.content, finishReason: res.finishReason };
+      const res = await studio.chat({ system: config.systemPrompt, text: config.instruction, image, sampling, signal });
+      return { raw: res.content, finishReason: res.finishReason, model: res.model };
     },
 
-    async render(prompt, seed, bucket) {
+    async render(prompt, seed, bucket, signal) {
       const wf = patchForRender(base, { prompt, seed, bucket });
-      return (await comfy.render(wf, base.bindings.output)).png;
+      return comfy.render(wf, base.bindings.output, signal);
     },
   };
 }

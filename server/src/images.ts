@@ -9,15 +9,27 @@ export const isImageFile = (name: string) => !name.startsWith('.') && IMAGE_EXTE
 /** Code-point order, so the sequence never depends on locale. */
 export const sortFilenames = (names: string[]) => [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
-/** Image filenames in a flat folder (symlinks followed), sorted deterministically. */
-export async function listImages(dir: string): Promise<string[]> {
-  const entries = await readdir(dir);
-  const files: string[] = [];
-  for (const name of entries) {
-    if (!isImageFile(name)) continue;
-    if ((await stat(join(dir, name))).isFile()) files.push(name);
+/**
+ * Image filenames in a flat folder (symlinks followed), sorted deterministically. `skipped` lists
+ * the other visible entries (non-image files, subfolders) so the caller can report them.
+ */
+export async function listImages(dir: string): Promise<{ images: string[]; skipped: string[] }> {
+  const images: string[] = [];
+  const skipped: string[] = [];
+  for (const name of await readdir(dir)) {
+    if (name.startsWith('.')) continue;
+    if (isImageFile(name) && (await stat(join(dir, name))).isFile()) images.push(name);
+    else skipped.push(name);
   }
-  return sortFilenames(files);
+  return { images: sortFilenames(images), skipped: sortFilenames(skipped) };
+}
+
+/** Pixel size as displayed, i.e. after EXIF orientation. */
+export async function orientedSize(path: string): Promise<{ width: number; height: number }> {
+  const md = await sharp(path).metadata();
+  const { width, height } = md.autoOrient ?? md;
+  if (!width || !height) throw new Error('cannot read image size');
+  return { width, height };
 }
 
 export interface ModelImage {

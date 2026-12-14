@@ -67,7 +67,14 @@ describe('template resolution', () => {
 
   it('checks the placeholder in a template file', () => {
     expect(() => resolveConfig({ ...base, promptTemplate: 't.txt' }, '/x', 'c', () => 'no placeholder')).toThrow(/found 0/);
-    expect(() => resolveConfig({ ...base, promptTemplate: 'missing.txt' }, '/nonexistent')).toThrow(/cannot read promptTemplate/);
+    expect(() => resolveConfig({ ...base, promptTemplate: 'missing.txt' }, '/nonexistent')).toThrow(
+      /cannot read promptTemplate file \/nonexistent\/missing.txt \(file not found; relative paths resolve against the config file's folder\)/,
+    );
+  });
+
+  it('hints when a path-like value does not end in .txt', () => {
+    expect(() => validateConfig({ ...base, promptTemplate: 'prompts/pose.md' })).toThrow(/found 0\) \(if "prompts\/pose.md" is meant as a template file, the path must end in .txt\)/);
+    expect(() => validateConfig({ ...base, promptTemplate: 'a plain sentence.' })).not.toThrow(/must end in .txt/);
   });
 
   it('keeps inline templates as inline', () => {

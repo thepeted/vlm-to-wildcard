@@ -76,11 +76,20 @@ export function validateConfig(input: unknown, where = 'config'): RunConfig {
   number('max_tokens', { required: true, int: true, min: 1 });
   number('seed', { int: true });
   number('renderSeed', { int: true, min: 0 });
-  if (typeof c.promptTemplate === 'string' && !isTemplatePath(c.promptTemplate)) checkPlaceholder(c.promptTemplate, errors);
+  if (typeof c.promptTemplate === 'string' && !isTemplatePath(c.promptTemplate)) {
+    const before = errors.length;
+    checkPlaceholder(c.promptTemplate, errors);
+    if (errors.length > before && looksLikePath(c.promptTemplate)) {
+      errors[errors.length - 1] += ` (if "${c.promptTemplate}" is meant as a template file, the path must end in .txt)`;
+    }
+  }
 
   if (errors.length) throw new ConfigError(`${where}: ${errors.join('; ')}`);
   return { ...(c as unknown as RunConfig), renderSeed: (c.renderSeed as number | undefined) ?? 42 };
 }
+
+/** A single line with no placeholder and no spaces, e.g. "prompts/pose.md": probably a mistyped path. */
+const looksLikePath = (v: string) => !v.includes('\n') && !v.includes(PLACEHOLDER) && !/\s/.test(v.trim()) && /[/.]/.test(v);
 
 function checkPlaceholder(text: string, errors: string[]): void {
   const n = countPlaceholders(text);
@@ -100,7 +109,9 @@ export function resolveConfig(input: unknown, baseDir: string, where = 'config',
     try {
       text = readText(source);
     } catch (err) {
-      throw new ConfigError(`${where}: cannot read promptTemplate file ${source} (${(err as Error).message})`);
+      const code = (err as NodeJS.ErrnoException).code;
+      const why = code === 'ENOENT' ? 'file not found' : (err as Error).message;
+      throw new ConfigError(`${where}: cannot read promptTemplate file ${source} (${why}; relative paths resolve against the config file's folder)`);
     }
     const errors: string[] = [];
     checkPlaceholder(text, errors);

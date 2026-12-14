@@ -24,6 +24,10 @@ describe('imageNames', () => {
     expect(m.get('A.png')).toBe('A.png.png');
     expect(m.get('b.webp')).toBe('b.png');
   });
+  it('throws when two sources still map to the same name (case-insensitively)', () => {
+    expect(() => imageNames(['a.jpg', 'a.png', 'a.jpg.png'])).toThrow(/"a.jpg" and "a.jpg.png" would both render to a.jpg.png/);
+    expect(() => imageNames(['X.jpg', 'x.png.png', 'x.png'])).toThrow(/would both render/);
+  });
 });
 
 describe('planResume', () => {

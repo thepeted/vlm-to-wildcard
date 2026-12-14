@@ -1,13 +1,21 @@
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { AbortedError } from './abort.ts';
 import { loadConfigFile } from './config.ts';
-import { loadDotEnv, ROOT, serviceSettings } from './env.ts';
-import { displayPath, type ProgressEvent, resumeRun, type RunSummary, startRun } from './pipeline.ts';
+import { loadDotEnv, ROOT, serviceSettings, unslothKeySource } from './env.ts';
+import { type ProgressEvent, resumeRun, type RunSummary, startRun } from './pipeline.ts';
 import { createServices } from './services.ts';
 
 const USAGE = `Usage:
   pnpm run-batch <input-folder> [--config configs/default.json] [--label <label>]
   pnpm run-batch --resume <run-folder>`;
+
+/** pnpm runs scripts from the package root; INIT_CWD is where the user typed the command. */
+const CWD = process.env.INIT_CWD ?? process.cwd();
+const userPath = (p: string) => resolve(CWD, p);
+
+/** Paths inside the repo are shown relative to it. */
+const displayPath = (p: string) => (p.startsWith(`${ROOT}/`) ? relative(ROOT, p) : p);
 
 function printer(): (e: ProgressEvent) => void {
   const out = process.stdout;
@@ -27,7 +35,8 @@ function printer(): (e: ProgressEvent) => void {
         break;
       case 'item-done': {
         const secs = `(${(e.ms / 1000).toFixed(1)}s)`;
-        out.write(e.item.status === 'ok' ? ` ok ${secs}\n` : ` ERROR ${secs}\n    ${e.item.errorStage}: ${e.item.error}\n`);
+        const truncated = e.item.finishReason === 'length' ? ' (truncated)' : '';
+        out.write(e.item.status === 'ok' ? ` ok${truncated} ${secs}\n` : ` ERROR ${secs}\n    ${e.item.errorStage}: ${e.item.error}\n`);
         break;
       }
       case 'run-done':
@@ -39,10 +48,10 @@ function printer(): (e: ProgressEvent) => void {
 
 function printSummary(s: RunSummary): void {
   const out = process.stdout;
-  out.write(`\nDone in ${(s.ms / 1000).toFixed(1)}s: ${s.ok}/${s.processed} ok, ${s.errors.length} errors\n`);
+  out.write(`\n${s.aborted ? 'Interrupted' : 'Done'} after ${(s.ms / 1000).toFixed(1)}s: ${s.ok}/${s.processed} ok, ${s.errors.length} errors${s.remaining ? `, ${s.remaining} not processed` : ''}\n`);
   for (const e of s.errors) out.write(`  ${e.filename}: ${e.error}\n`);
   out.write(`Manifest: ${displayPath(s.manifestPath)}\n`);
-  if (s.errors.length) out.write(`Retry the failed items with: pnpm run-batch --resume ${displayPath(s.runDir)}\n`);
+  if (s.errors.length || s.remaining) out.write(`Finish with: pnpm run-batch --resume ${displayPath(s.runDir)}\n`);
 }
 
 async function main(): Promise<number> {
@@ -61,12 +70,14 @@ async function main(): Promise<number> {
   }
 
   loadDotEnv();
+  const keySource = unslothKeySource();
+  if (keySource) console.log(`UNSLOTH_API_KEY from ${keySource}`);
   const settings = serviceSettings();
   const services = createServices(settings);
   const abort = new AbortController();
   process.on('SIGINT', () => {
     if (abort.signal.aborted) process.exit(130);
-    process.stdout.write('\nStopping after the current item (Ctrl-C again to quit now)…\n');
+    process.stdout.write('\nStopping (Ctrl-C again to quit immediately)…\n');
     abort.abort();
   });
   const common = { services, onProgress: printer(), signal: abort.signal };
@@ -74,19 +85,23 @@ async function main(): Promise<number> {
   let summary: RunSummary;
   if (values.resume) {
     if (positionals.length || values.config || values.label) throw new Error(`--resume takes only a run folder\n${USAGE}`);
-    summary = await resumeRun({ ...common, runDir: values.resume });
+    summary = await resumeRun({ ...common, runDir: userPath(values.resume) });
   } else {
     if (positionals.length !== 1) throw new Error(USAGE);
-    const configFile = values.config ?? join(ROOT, 'configs', 'default.json');
+    const configFile = values.config ? userPath(values.config) : join(ROOT, 'configs', 'default.json');
     const config = loadConfigFile(configFile);
-    summary = await startRun({ ...common, sourceDir: positionals[0]!, config, configFile, label: values.label ?? null, runsRoot: settings.runsDir });
+    summary = await startRun({ ...common, sourceDir: userPath(positionals[0]!), config, configFile, label: values.label ?? null, runsRoot: settings.runsDir });
   }
-  return summary.errors.length ? 2 : 0;
+  return summary.aborted ? 130 : summary.errors.length ? 2 : 0;
 }
 
 main().then(
   (code) => process.exit(code),
   (err: Error) => {
+    if (err instanceof AbortedError) {
+      console.error('\nAborted before the run started; nothing was written.');
+      process.exit(130);
+    }
     console.error(`\nError: ${err.message}`);
     process.exit(1);
   },

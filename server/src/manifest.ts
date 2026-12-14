@@ -12,6 +12,9 @@ export interface ManifestItem {
   /** Source image filename: the key that lines up an image across runs. */
   filename: string;
   bucket: Bucket;
+  /** Source image size after EXIF orientation. */
+  width: number | null;
+  height: number | null;
   status: ItemStatus;
   /** VLM output as returned. */
   raw: string | null;
@@ -25,28 +28,42 @@ export interface ManifestItem {
   /** Which step failed, when status is "error". */
   errorStage: 'describe' | 'render' | null;
   finishReason: string | null;
+  /** The model Studio reported for the description. */
+  model: string | null;
+  /** ComfyUI prompt id of the last render attempt. */
+  promptId: string | null;
   describeMs: number | null;
   renderMs: number | null;
 }
 
+export type RunStatus = 'running' | 'complete' | 'interrupted';
+
 export interface Manifest {
   version: 1;
+  /** "running" while a pass is in progress (or if the process died), "interrupted" if stopped early. */
+  status: RunStatus;
   createdAt: string;
   updatedAt: string;
+  /** When the last pass (start or resume) ended; null while running. */
+  finishedAt: string | null;
   /** Absolute path of the input folder. */
   sourceDir: string;
   label: string | null;
   /** Config file the run was started from (informational; `config` is what the run uses). */
   configFile: string | null;
   config: ResolvedConfig;
-  /** Workflow file, relative to the repo root. */
+  /** Workflow file, relative to the repo root when inside it. */
   workflow: string;
+  /** The VLM as Studio reported it at the start of the last pass. */
+  studio: { model: string; quant: string | null } | null;
   items: ManifestItem[];
 }
 
 export const pendingItem = (filename: string): ManifestItem => ({
   filename,
   bucket: 'portrait', // milestone A: no bucketing, everything renders portrait
+  width: null,
+  height: null,
   status: 'pending',
   raw: null,
   fragment: null,
@@ -55,6 +72,8 @@ export const pendingItem = (filename: string): ManifestItem => ({
   error: null,
   errorStage: null,
   finishReason: null,
+  model: null,
+  promptId: null,
   describeMs: null,
   renderMs: null,
 });
@@ -84,7 +103,15 @@ export function imageNames(filenames: string[]): Map<string, string> {
   const stem = (f: string) => basename(f, extname(f));
   const counts = new Map<string, number>();
   for (const f of filenames) counts.set(stem(f).toLowerCase(), (counts.get(stem(f).toLowerCase()) ?? 0) + 1);
-  return new Map(filenames.map((f) => [f, counts.get(stem(f).toLowerCase())! > 1 ? `${f}.png` : `${stem(f)}.png`]));
+  const names = new Map(filenames.map((f) => [f, counts.get(stem(f).toLowerCase())! > 1 ? `${f}.png` : `${stem(f)}.png`]));
+  // Case-insensitive, as on the default macOS file system. E.g. "a.jpg", "a.png" and "a.jpg.png" can't all fit.
+  const seen = new Map<string, string>();
+  for (const [f, name] of names) {
+    const other = seen.get(name.toLowerCase());
+    if (other !== undefined) throw new Error(`source files "${other}" and "${f}" would both render to ${name}; rename one`);
+    seen.set(name.toLowerCase(), f);
+  }
+  return names;
 }
 
 /** An item is done when it rendered and its PNG is still in the run folder. */
@@ -114,7 +141,14 @@ export async function readManifest(runDir: string): Promise<Manifest> {
   if (!existsSync(path)) throw new Error(`no ${MANIFEST} in ${runDir}`);
   const m = JSON.parse(await readFile(path, 'utf8')) as Manifest;
   if (m.version !== 1 || !Array.isArray(m.items)) throw new Error(`${path}: unsupported manifest`);
-  return m;
+  // Fields added after the first A1 runs default to empty values.
+  return {
+    ...m,
+    status: m.status ?? 'running',
+    finishedAt: m.finishedAt ?? null,
+    studio: m.studio ?? null,
+    items: m.items.map((i) => ({ ...pendingItem(i.filename), ...i })),
+  };
 }
 
 /** Write to a temp file then rename, so a reader never sees a half-written file. */
