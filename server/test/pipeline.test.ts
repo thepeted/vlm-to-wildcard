@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -239,10 +239,29 @@ describe('resumeRun', () => {
   it('reads manifests written before the run-level status fields existed', async () => {
     const dir = join(root, 'old');
     mkdirSync(dir);
-    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ version: 1, sourceDir: src, config, items: [{ filename: 'a.png', status: 'ok', image: 'a.png' }] }));
+    const updatedAt = '2026-12-14T14:11:18.979Z';
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ version: 1, updatedAt, sourceDir: src, config, items: [{ filename: 'a.png', status: 'ok', image: 'a.png' }, { filename: 'b.png', status: 'error' }] }));
     const m = await readManifest(dir);
-    expect(m).toMatchObject({ status: 'running', finishedAt: null, studio: null });
+    // No pending items: the pass completed. finishedAt falls back to the last update.
+    expect(m).toMatchObject({ status: 'complete', finishedAt: updatedAt, studio: null, pid: null, hostname: null });
     expect(m.items[0]).toMatchObject({ filename: 'a.png', status: 'ok', width: null, model: null, promptId: null });
+  });
+
+  it('infers "interrupted" for a legacy manifest with pending items', async () => {
+    const dir = join(root, 'old-pending');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ version: 1, sourceDir: src, config, items: [{ filename: 'a.png', status: 'ok', image: 'a.png' }, { filename: 'b.png', status: 'pending' }] }));
+    expect(await readManifest(dir)).toMatchObject({ status: 'interrupted', finishedAt: null });
+  });
+
+  it('keeps an explicit running status and records the process running the pass', async () => {
+    const { services } = fakeServices();
+    const s1 = await startRun({ services, sourceDir: src, config, runsRoot: join(root, 'runs-pid') });
+    const m = read(s1.runDir);
+    expect(m).toMatchObject({ pid: process.pid, hostname: hostname() });
+    m.status = 'running';
+    writeFileSync(join(s1.runDir, 'manifest.json'), JSON.stringify(m));
+    expect((await readManifest(s1.runDir)).status).toBe('running');
   });
 });
 

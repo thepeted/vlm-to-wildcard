@@ -17,18 +17,30 @@ export interface ServiceSettings {
 let envLoaded = false;
 
 /**
- * Load the project's .env into process.env. The .env wins over variables inherited from the shell
- * (process.loadEnvFile would not override them), so a stale UNSLOTH_API_KEY exported for the other
- * macOS account's Studio can't shadow this one.
+ * Load the project's .env into process.env. For `UNSLOTH_*` keys the .env wins over variables
+ * inherited from the shell, so a stale UNSLOTH_API_KEY exported for the other macOS account's
+ * Studio can't shadow this one. For everything else (PORT, RUNS_DIR, COMFY_URL, ...) the shell
+ * wins, so `PORT=4440 pnpm dev` works as expected.
  */
 export function loadDotEnv(path = join(ROOT, '.env')): void {
   if (envLoaded) return;
   envLoaded = true;
   const fromShell = Boolean(process.env.UNSLOTH_API_KEY);
   const parsed = existsSync(path) ? parseEnv(readFileSync(path, 'utf8')) : {};
-  Object.assign(process.env, parsed);
+  applyDotEnv(parsed, process.env);
   apiKeySource = parsed.UNSLOTH_API_KEY ? `.env${fromShell ? ' (overriding the shell)' : ''}` : fromShell ? 'shell environment' : null;
 }
+
+/** Merge parsed .env values into `env`: UNSLOTH_* always, other keys only if not already set. */
+export function applyDotEnv(parsed: Record<string, string | undefined>, env: NodeJS.ProcessEnv): void {
+  for (const [k, v] of Object.entries(parsed)) {
+    if (v === undefined) continue;
+    if (k.startsWith('UNSLOTH_') || env[k] === undefined) env[k] = v;
+  }
+}
+
+/** RUNS_DIR and --runs-dir: absolute, or relative to the repo root. */
+export const resolveRunsDir = (p: string) => resolve(ROOT, p);
 
 let apiKeySource: string | null = null;
 
@@ -48,6 +60,6 @@ export function serviceSettings(env: NodeJS.ProcessEnv = process.env): ServiceSe
       timeoutMs: 5 * 60_000,
       loadTimeoutMs: 10 * 60_000,
     },
-    runsDir: env.RUNS_DIR ? resolve(ROOT, env.RUNS_DIR) : join(ROOT, 'runs'),
+    runsDir: env.RUNS_DIR ? resolveRunsDir(env.RUNS_DIR) : join(ROOT, 'runs'),
   };
 }

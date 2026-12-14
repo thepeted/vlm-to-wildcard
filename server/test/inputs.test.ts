@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -26,6 +26,13 @@ describe('resolveInputFolder', () => {
 
   it('lists both locations when neither exists', () => {
     expect(() => resolveInputFolder('nope', cwd, datasets)).toThrow(new RegExp(`${join(cwd, 'nope')}[\\s\\S]*${join(datasets, 'nope')}`));
+  });
+
+  it('skips a file of the same name and falls back to datasets/', () => {
+    writeFileSync(join(cwd, 'stock-pose'), 'not a folder');
+    expect(resolveInputFolder('stock-pose', cwd, datasets)).toBe(join(datasets, 'stock-pose'));
+    writeFileSync(join(cwd, 'file-only'), 'x');
+    expect(() => resolveInputFolder('file-only', cwd, datasets)).toThrow(/not a folder/);
   });
 
   it('lists only the path for a missing absolute path', () => {

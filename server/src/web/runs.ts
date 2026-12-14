@@ -2,6 +2,7 @@
 // from manifest.json files written by the pipeline; nothing is cached or written.
 import { existsSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import type { ResolvedConfig } from '../config.ts';
 import { type Manifest, MANIFEST, type ManifestItem, readManifest, type RunStatus } from '../manifest.ts';
@@ -15,8 +16,40 @@ export class HttpError extends Error {
   }
 }
 
-/** A "running" manifest not updated for this long probably belongs to a process that died. */
-export const STALE_MS = 5 * 60_000;
+/**
+ * Fallback when the run's process can't be checked (another machine, or an older manifest without
+ * pid): a "running" manifest not updated for this long is taken as dead. Well above the slowest
+ * item (VLM and render timeouts are 5 and 10 minutes).
+ */
+export const STALE_MS = 30 * 60_000;
+
+/** True if a process with this pid exists on this machine, including another user's (EPERM). */
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export interface Liveness {
+  now: () => number;
+  hostname: string;
+  pidAlive: (pid: number) => boolean;
+}
+
+export const defaultLiveness: Liveness = { now: Date.now, hostname: hostname(), pidAlive };
+
+/**
+ * A "running" manifest is stale when the process that wrote it is gone: checked by pid when it ran
+ * on this machine, else by the time since the last update.
+ */
+export function isStale(m: Pick<Manifest, 'status' | 'updatedAt' | 'pid' | 'hostname'>, live: Liveness): boolean {
+  if (m.status !== 'running') return false;
+  if (m.pid !== null && m.hostname === live.hostname) return !live.pidAlive(m.pid);
+  return live.now() - Date.parse(m.updatedAt) > STALE_MS;
+}
 
 /** `<input-folder-name>/<run-folder-name>`: stable id of a run, used in URLs and item keys. */
 export const runIdOf = (folder: string, run: string) => `${folder}/${run}`;
@@ -56,7 +89,7 @@ export interface RunInfo {
   updatedAt: string;
   finishedAt: string | null;
   status: RunStatus;
-  /** Status is "running" but the manifest hasn't changed for STALE_MS: the process probably died. */
+  /** Status is "running" but the process that ran it is gone (see isStale). */
   stale: boolean;
   counts: Counts;
   /** The model Studio reported at the start of the last pass, else the configured one. */
@@ -128,7 +161,7 @@ async function fileVersion(path: string): Promise<FileVersion> {
   }
 }
 
-function runInfo(folder: string, run: string, m: Manifest, sourceAvailable: boolean, now: number): RunInfo {
+function runInfo(folder: string, run: string, m: Manifest, sourceAvailable: boolean, live: Liveness): RunInfo {
   return {
     id: runIdOf(folder, run),
     folder,
@@ -138,7 +171,7 @@ function runInfo(folder: string, run: string, m: Manifest, sourceAvailable: bool
     updatedAt: m.updatedAt,
     finishedAt: m.finishedAt,
     status: m.status,
-    stale: m.status === 'running' && now - Date.parse(m.updatedAt) > STALE_MS,
+    stale: isStale(m, live),
     counts: countItems(m.items),
     model: m.studio?.model ?? m.config.model,
     sourceDir: m.sourceDir,
@@ -149,7 +182,7 @@ function runInfo(folder: string, run: string, m: Manifest, sourceAvailable: bool
 export class RunsStore {
   constructor(
     readonly runsDir: string,
-    private readonly now: () => number = Date.now,
+    private readonly live: Liveness = defaultLiveness,
   ) {}
 
   /** Absolute run folder for URL params, after rejecting anything that isn't a plain name. */
@@ -180,7 +213,7 @@ export class RunsStore {
       try {
         const m = await readManifest(join(dir, run));
         if (!sourceOk.has(m.sourceDir)) sourceOk.set(m.sourceDir, await isDir(m.sourceDir));
-        out.push(runInfo(folder, run, m, sourceOk.get(m.sourceDir)!, this.now()));
+        out.push(runInfo(folder, run, m, sourceOk.get(m.sourceDir)!, this.live));
       } catch (err) {
         out.push({ id: runIdOf(folder, run), folder, run, error: (err as Error).message });
       }
@@ -205,7 +238,7 @@ export class RunsStore {
     const m = await this.manifest(folder, run);
     const dir = join(this.runsDir, folder, run);
     const sourceAvailable = await isDir(m.sourceDir);
-    const info = runInfo(folder, run, m, sourceAvailable, this.now());
+    const info = runInfo(folder, run, m, sourceAvailable, this.live);
     const items = await Promise.all(
       m.items.map(async (i): Promise<ItemView> => ({
         ...i,

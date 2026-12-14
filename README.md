@@ -13,7 +13,7 @@ cp .env.example .env   # set UNSLOTH_API_KEY for this macOS account's Studio
 
 Unsloth Studio (on this Mac) and ComfyUI (default `http://192.168.1.84:8189/`) must already be running. The tool does not start either of them. If the configured model is not loaded, the tool loads it in Studio. It only uses models that Studio lists and never downloads one.
 
-Environment variables (values in `.env` override the shell; at start-up the CLI prints where `UNSLOTH_API_KEY` came from):
+Environment variables, set in `.env` or the shell. For `UNSLOTH_*` keys the `.env` value wins over the shell, so a key exported for the other macOS account's Studio can't shadow this one. For all other keys the shell wins, so `PORT=4440 pnpm dev` works. At start-up the CLI prints where `UNSLOTH_API_KEY` came from.
 
 | Variable | Default | |
 |---|---|---|
@@ -21,7 +21,7 @@ Environment variables (values in `.env` override the shell; at start-up the CLI 
 | `UNSLOTH_BASE_URL` | probe `127.0.0.1:8888`, then `:8889` | Skips probing. The tool accepts only a Studio that answers 200 with this key |
 | `COMFY_URL` | `http://192.168.1.84:8189/` | ComfyUI API |
 | `RUNS_DIR` | `runs/` | Where the CLI writes runs and the web UI reads them. Relative to the repo root |
-| `PORT` | `4430` | Web UI port. The server binds 127.0.0.1 only |
+| `PORT` | `4430` | Web UI port. The server binds 127.0.0.1 only. Set a different `PORT` in each macOS account's `.env` so both accounts can run the UI at once |
 
 ## Usage
 
@@ -60,7 +60,7 @@ The run fails at start-up if the config is invalid. When the tool reads the temp
 
 ## Manifest
 
-`manifest.json` contains `status` (`running` | `complete` | `interrupted`), `createdAt`, `updatedAt`, `finishedAt`, `sourceDir`, `label`, `configFile`, `config` (the snapshot), `workflow` and `studio` (the model and quant loaded at the start of the last pass). It also has one entry in `items` per source image:
+`manifest.json` contains `status` (`running` | `complete` | `interrupted`), `createdAt`, `updatedAt`, `finishedAt`, `sourceDir`, `label`, `configFile`, `config` (the snapshot), `workflow`, `studio` (the model and quant loaded at the start of the last pass), and `pid` and `hostname` (the process that ran the last pass, so the UI can tell whether a `running` run is still alive). Manifests written before `status` existed are read as `complete`, or `interrupted` if any item is pending, with `finishedAt` taken from `updatedAt`. It also has one entry in `items` per source image:
 
 `filename`, `bucket` (always `portrait` in milestone A), `width` and `height` (source size after EXIF orientation), `status` (`pending` | `ok` | `error`), `raw` (the VLM output), `fragment` (`raw` collapsed to a single line), `prompt` (the full prompt sent to ComfyUI), `image` (the PNG filename, set once saved), `error`, `errorStage`, `finishReason`, `model` (as reported by Studio), `promptId` (the ComfyUI prompt id), `describeMs`, `renderMs`.
 
@@ -72,13 +72,13 @@ pnpm start    # builds the UI, then serves it
 pnpm dev:mock # pnpm dev on a fresh mock runs tree (no Studio or ComfyUI needed)
 ```
 
-`pnpm dev` and `pnpm start` take `--port <n>` and `--runs-dir <dir>`, e.g. `pnpm dev --port 4440`.
+`pnpm dev` and `pnpm start` take `--port <n>` and `--runs-dir <dir>`, e.g. `pnpm dev --port 4440`. `--runs-dir`, like `RUNS_DIR`, is an absolute path or relative to the repo root.
 
 - Flow: image folder (`runs/<name>/`) > run (label, start time, status, ok/error/pending counts, model) > run overview (config and a thumbnail grid) > one item.
 - The item page shows the source image beside the generated image, the fragment, and expandable details (final prompt, raw VLM output, error, timings, model). Use <kbd>←</kbd>/<kbd>→</kbd> to move between items, <kbd>Esc</kbd> for the overview, or click the filmstrip.
 - Source images are read from the folder recorded in the manifest. If it has moved or been deleted, the UI shows a placeholder. Images are served as EXIF-rotated JPEG previews (1024 px long edge, 320 px thumbnails); click one to open the original.
-- A run with status `running` is re-read every 3 s. If its manifest hasn't changed for 5 minutes it is shown as `running (stale)`: the process probably stopped, so resume it from the CLI. Manifests from before the `status` field existed also show as stale.
-- Mock data: `pnpm mock-runs [dir]` writes `mock/` (gitignored; replaced each time): a complete run with a describe error, a render error and a truncated output, a running run, an interrupted run, and a run whose source folder is missing.
+- A run with status `running` is re-read every 3 s while the tab is visible. It is shown as `running (stale)` when the process that ran it has gone: checked by `pid` when it ran on this machine (from either macOS account), otherwise when the manifest hasn't changed for 30 minutes. Resume a stale run from the CLI. A stale run is still re-read every 15 s.
+- Mock data: `pnpm mock-runs [dir]` writes `mock/` by default (gitignored). The folder is replaced on each run, but only if it is empty or carries the `.mock-tree` marker that the generator writes, so a mistyped path can't delete real data. It contains a complete run with a describe error, a render error and a truncated output, a running run, an interrupted run, and a run whose source folder is missing.
 
 API (JSON unless noted; run ids are `<folder>/<run>`, items are keyed by run id + source filename):
 
@@ -87,7 +87,9 @@ API (JSON unless noted; run ids are `<folder>/<run>`, items are keyed by run id 
 | `GET /api/folders` | Input folders that have runs |
 | `GET /api/folders/:folder/runs` | Runs, newest first. Unreadable manifests are listed with an `error` |
 | `GET /api/runs/:folder/:run` | Run summary, config snapshot and items (with `key`, `sourceVersion`, `imageVersion`) |
-| `GET /api/runs/:folder/:run/{source,image}/:filename?size=thumb\|view\|full&v=` | Image of an item (JPEG preview, or the original for `full`). Only files the manifest references are served. With `v` (the version from the run detail) the response is cached as immutable |
+| `GET /api/runs/:folder/:run/{source,image}/:filename?size=thumb\|view\|full&v=` | Image of an item (JPEG preview, or the original for `full`). Only files the manifest references are served. With `v` (the version from the run detail) a successful response is cached as immutable. An image that can't be decoded is a 422 |
+
+The server answers only requests addressed to `127.0.0.1:<port>` or `localhost:<port>`, which blocks DNS rebinding. Requests that change state must be `application/json`.
 
 ## Development
 

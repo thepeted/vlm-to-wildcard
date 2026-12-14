@@ -56,6 +56,9 @@ export interface Manifest {
   workflow: string;
   /** The VLM as Studio reported it at the start of the last pass. */
   studio: { model: string; quant: string | null } | null;
+  /** Process that ran the last pass (start or resume), so a reader can tell a live run from a dead one. */
+  pid: number | null;
+  hostname: string | null;
   items: ManifestItem[];
 }
 
@@ -142,12 +145,18 @@ export async function readManifest(runDir: string): Promise<Manifest> {
   const m = JSON.parse(await readFile(path, 'utf8')) as Manifest;
   if (m.version !== 1 || !Array.isArray(m.items)) throw new Error(`${path}: unsupported manifest`);
   // Fields added after the first A1 runs default to empty values.
+  const items = m.items.map((i) => ({ ...pendingItem(i.filename), ...i }));
+  // Manifests written before `status` existed: the pass that wrote them has long ended, so infer
+  // how it ended from the items.
+  const legacy = m.status === undefined;
   return {
     ...m,
-    status: m.status ?? 'running',
-    finishedAt: m.finishedAt ?? null,
+    status: legacy ? (items.some((i) => i.status === 'pending') ? 'interrupted' : 'complete') : m.status,
+    finishedAt: m.finishedAt ?? (legacy ? (m.updatedAt ?? null) : null),
     studio: m.studio ?? null,
-    items: m.items.map((i) => ({ ...pendingItem(i.filename), ...i })),
+    pid: m.pid ?? null,
+    hostname: m.hostname ?? null,
+    items,
   };
 }
 

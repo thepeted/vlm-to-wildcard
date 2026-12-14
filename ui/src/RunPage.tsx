@@ -5,18 +5,28 @@ import { ItemPage } from './ItemPage.tsx';
 import { ItemStatus, RunConfig } from './parts.tsx';
 import { href } from './route.ts';
 
+/** Re-read a running run's manifest this often; slower when it looks stale (it may still resume). */
 const POLL_MS = 3000;
+const STALE_POLL_MS = 15_000;
 
 export function RunPage({ folder, run, item }: { folder: string; run: string; item: string | null }) {
   const { data, error, reload } = useLoad(() => api.run(folder, run), [folder, run]);
 
-  // A run in progress: re-read the manifest every few seconds.
-  const live = data?.status === 'running' && !data.stale;
+  // A run in progress: re-read the manifest while the tab is visible.
+  const running = data?.status === 'running';
+  const live = running && !data.stale;
   useEffect(() => {
-    if (!live) return;
-    const t = setInterval(reload, POLL_MS);
-    return () => clearInterval(t);
-  }, [live, reload]);
+    if (!running) return;
+    const tick = () => {
+      if (!document.hidden) reload();
+    };
+    const t = setInterval(tick, live ? POLL_MS : STALE_POLL_MS);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [running, live, reload]);
 
   const index = data && item !== null ? data.items.findIndex((i) => i.filename === item) : -1;
 

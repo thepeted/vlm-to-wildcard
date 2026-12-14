@@ -19,7 +19,7 @@ export function ItemPage({ run, index }: { run: RunDetail; index: number }) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       if (e.key === 'ArrowRight') go(index + 1);
@@ -72,6 +72,7 @@ export function ItemPage({ run, index }: { run: RunDetail; index: number }) {
         <figure className="pane">
           <figcaption>Source</figcaption>
           <Picture
+            key={`source:${item.key}:${item.sourceVersion}`}
             url={fileUrl(run, item, 'source', 'view')}
             full={fileUrl(run, item, 'source', 'full')}
             missing={run.sourceAvailable ? `Source image not found: ${item.filename}` : `Source folder not found: ${run.sourceDir}`}
@@ -86,6 +87,7 @@ export function ItemPage({ run, index }: { run: RunDetail; index: number }) {
             </div>
           ) : (
             <Picture
+              key={`image:${item.key}:${item.imageVersion}`}
               url={fileUrl(run, item, 'image', 'view')}
               full={fileUrl(run, item, 'image', 'full')}
               missing={item.status === 'pending' ? 'Not processed yet' : 'Generated image missing from the run folder'}
@@ -114,11 +116,9 @@ export function ItemPage({ run, index }: { run: RunDetail; index: number }) {
   );
 }
 
+/** Keyed per item and file version by the caller, so the previous item's image never lingers while the next loads. */
 function Picture({ url, full, missing }: { url: string | null; full: string | null; missing: string }) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-  }, [url]);
   if (!url || failed) return <div className="ph big">{missing}</div>;
   return (
     <a href={full ?? url} target="_blank" rel="noreferrer" title="Open full size">

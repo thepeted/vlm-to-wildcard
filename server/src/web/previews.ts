@@ -8,15 +8,18 @@ export type Variant = PreviewSize | 'full';
 
 export const isVariant = (v: unknown): v is Variant => v === 'thumb' || v === 'view' || v === 'full';
 
-export interface Preview {
-  data: Buffer;
-  /** Changes whenever the file or variant changes. */
-  etag: string;
+/** The image could not be decoded (corrupt, unsupported, or over sharp's pixel limit). */
+export class ImageDecodeError extends Error {}
+
+/** ETag of a preview: changes whenever the file is rewritten. Cheap (one stat), so callers can answer 304 before rendering. */
+export async function previewEtag(path: string, size: PreviewSize): Promise<string> {
+  const s = await stat(path);
+  return `"${Math.round(s.mtimeMs).toString(36)}-${s.size.toString(36)}-${size}"`;
 }
 
 /**
- * EXIF-rotated, downscaled JPEG previews, kept in a small in-memory LRU (by bytes) keyed by path,
- * mtime and size, so a rewritten file (e.g. re-rendered on --resume) gets a fresh preview.
+ * EXIF-rotated, downscaled JPEG previews, kept in a small in-memory LRU (by bytes) keyed by path
+ * and ETag, so a rewritten file (e.g. re-rendered on --resume) gets a fresh preview.
  */
 export class PreviewCache {
   private readonly entries = new Map<string, Promise<Buffer>>();
@@ -25,9 +28,8 @@ export class PreviewCache {
 
   constructor(private readonly maxBytes = 128 * 1024 * 1024) {}
 
-  async get(path: string, size: PreviewSize): Promise<Preview> {
-    const s = await stat(path);
-    const etag = `"${Math.round(s.mtimeMs).toString(36)}-${s.size.toString(36)}-${size}"`;
+  /** The preview for `etag` (from previewEtag). Throws ImageDecodeError if sharp can't read the file. */
+  async get(path: string, size: PreviewSize, etag: string): Promise<Buffer> {
     const key = `${path}\0${etag}`;
     let entry = this.entries.get(key);
     if (entry) {
@@ -47,7 +49,7 @@ export class PreviewCache {
         () => this.entries.delete(key),
       );
     }
-    return { data: await entry, etag };
+    return entry;
   }
 
   private evict(): void {
@@ -62,5 +64,11 @@ export class PreviewCache {
   }
 }
 
-const render = (path: string, side: number) =>
-  sharp(path).rotate().resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
+async function render(path: string, side: number): Promise<Buffer> {
+  try {
+    return await sharp(path).rotate().resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw err;
+    throw new ImageDecodeError(`cannot decode image: ${(err as Error).message}`);
+  }
+}

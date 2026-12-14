@@ -3,13 +3,17 @@
 //   <out>/sources/mock-poses/   source images (mixed aspect ratios, one with EXIF orientation 6)
 //   <out>/runs/mock-poses/      a complete run with errors, a running run, an interrupted run
 //   <out>/runs/mock-moved/      a run whose source folder no longer exists
-import { mkdir, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { type ResolvedConfig, resolveConfig } from '../config.ts';
 import { ROOT } from '../env.ts';
 import { fillTemplate, normaliseFragment } from '../fragment.ts';
 import { imageNames, type Manifest, MANIFEST, type ManifestItem, pendingItem, type RunStatus, writeFileAtomic } from '../manifest.ts';
+
+/** Marks a folder as a mock tree that createMockRuns may delete and rewrite. */
+export const MOCK_MARKER = '.mock-tree';
 
 /** Default location of the mock tree (gitignored). */
 export const MOCK_DIR = join(ROOT, 'mock');
@@ -152,6 +156,9 @@ async function writeRun(runsDir: string, r: MockRun): Promise<string> {
     config: { ...MOCK_CONFIG, label: r.label ?? undefined },
     workflow: 'worflow/krea2-simple.json',
     studio: { model: r.studioModel ?? MOCK_CONFIG.model, quant: 'Q4_K_M' },
+    // No process recorded: the UI falls back to the time since the last update.
+    pid: null,
+    hostname: null,
     items,
   };
   if (!r.label) delete m.config.label;
@@ -167,11 +174,18 @@ export interface MockTree {
 }
 
 /**
- * Write the mock tree under `root` (anything there is replaced). `now` sets the timestamps: the
+ * Write the mock tree under `root`. An existing `root` is replaced only if it is empty or carries
+ * the MOCK_MARKER file from an earlier call, so a mistyped path can't wipe real data. `now` sets the timestamps: the
  * "running" run was updated at `now`, so it is not stale.
  */
 export async function createMockRuns(root: string, now = new Date()): Promise<MockTree> {
+  const entries = existsSync(root) ? await readdir(root) : [];
+  if (entries.length && !entries.includes(MOCK_MARKER)) {
+    throw new Error(`refusing to replace ${root}: it is not empty and has no ${MOCK_MARKER} marker, so it isn't a mock tree`);
+  }
   await rm(root, { recursive: true, force: true });
+  await mkdir(root, { recursive: true });
+  await writeFile(join(root, MOCK_MARKER), 'Written by pnpm mock-runs; the whole folder is replaced on the next run.\n');
   const runsDir = join(root, 'runs');
   const sourceDir = join(root, 'sources', 'mock-poses');
   await mkdir(sourceDir, { recursive: true });

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdir, rmdir } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { AbortedError, throwIfAborted } from './abort.ts';
 import { ComfyError } from './comfy/client.ts';
@@ -104,6 +105,8 @@ export async function startRun(opts: StartOptions): Promise<RunSummary> {
     config: { ...opts.config, label: label ?? undefined },
     workflow: inRoot(opts.services.workflowFile),
     studio: pre.studio,
+    pid: process.pid,
+    hostname: hostname(),
     items: files.map(pendingItem),
   };
   try {
@@ -137,6 +140,8 @@ export async function resumeRun(opts: ResumeOptions): Promise<RunSummary> {
   manifest.studio = pre.studio;
   manifest.status = 'running';
   manifest.finishedAt = null;
+  manifest.pid = process.pid;
+  manifest.hostname = hostname();
   await writeManifest(runDir, manifest);
   return execute(runDir, manifest, todo, items.length - todo.length, true, opts);
 }

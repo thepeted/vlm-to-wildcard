@@ -1,13 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createMockRuns, MOCK_SOURCES, type MockTree } from '../src/mock/mockRuns.ts';
+import { createMockRuns, MOCK_MARKER, MOCK_SOURCES, type MockTree } from '../src/mock/mockRuns.ts';
 import { createApp } from '../src/web/app.ts';
-import type { FolderInfo, RunDetail, RunInfo } from '../src/web/runs.ts';
+import { isStale, type Liveness, STALE_MS, type FolderInfo, type RunDetail, type RunInfo } from '../src/web/runs.ts';
 
 let tree: MockTree;
 let server: Server;
@@ -20,7 +20,7 @@ beforeAll(async () => {
   mkdirSync(join(tree.runsDir, 'mock-poses', '20261204-000000-broken'));
   writeFileSync(join(tree.runsDir, 'mock-poses', '20261204-000000-broken', 'manifest.json'), '{nope');
   writeFileSync(join(tree.runsDir, 'stray.txt'), 'x');
-  server = createApp({ runsDir: tree.runsDir, now: () => NOW.getTime() + 60_000 }).listen(0, '127.0.0.1');
+  server = createApp({ runsDir: tree.runsDir, liveness: { now: () => NOW.getTime() + 60_000 } }).listen(0, '127.0.0.1');
   await new Promise((res) => server.once('listening', res));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -37,13 +37,18 @@ const getJson = async <T>(path: string) => {
 
 /** Raw request, so `..` and odd encodings reach the server exactly as written. */
 function rawGet(path: string, headers: Record<string, string> = {}): Promise<number> {
+  return raw('GET', path, headers).then((r) => r.status);
+}
+
+function raw(method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<{ status: number; headers: Record<string, unknown>; body: string }> {
   return new Promise((resolve, reject) => {
-    const req = httpRequest(`${base}/`, { path, headers }, (res) => {
-      res.resume();
-      resolve(res.statusCode ?? 0);
+    const req = httpRequest(`${base}/`, { method, path, headers }, (res) => {
+      let data = '';
+      res.on('data', (c) => (data += c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: data }));
     });
     req.on('error', reject);
-    req.end();
+    req.end(body);
   });
 }
 
@@ -68,13 +73,16 @@ describe('folders and runs', () => {
     expect(baseline).toMatchObject({ status: 'complete', sourceAvailable: true, counts: { total: 6, ok: 4, error: 2, pending: 0 } });
   });
 
-  it('flags a running run as stale when its manifest has not changed for a while', async () => {
-    const app = createApp({ runsDir: tree.runsDir, now: () => NOW.getTime() + 60 * 60_000 });
-    const s = app.listen(0, '127.0.0.1');
-    await new Promise((res) => s.once('listening', res));
-    const res = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/runs/mock-poses/20261203-110000-live`);
-    expect(((await res.json()) as RunDetail).stale).toBe(true);
-    s.close();
+  it('flags a running run without a process record as stale only after STALE_MS', async () => {
+    const at = async (mins: number) => {
+      const s = createApp({ runsDir: tree.runsDir, liveness: { now: () => NOW.getTime() + mins * 60_000 } }).listen(0, '127.0.0.1');
+      await new Promise((res) => s.once('listening', res));
+      const res = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/runs/mock-poses/20261203-110000-live`);
+      s.close();
+      return ((await res.json()) as RunDetail).stale;
+    };
+    expect(await at(20)).toBe(false); // one slow item is not a dead run
+    expect(await at(STALE_MS / 60_000 + 1)).toBe(true);
   });
 
   it('404s for an unknown folder or run', async () => {
@@ -193,5 +201,96 @@ describe('image serving', () => {
     const detail = (await getJson<RunDetail>('/api/runs/evil/20260101-000000')).body;
     expect(detail.items[0]).toMatchObject({ sourceVersion: null, imageVersion: null });
     rmSync(join(tree.runsDir, 'evil'), { recursive: true });
+  });
+});
+
+describe('errors and caching', () => {
+  const runUrl = `/api/runs/mock-poses/20261201-090000-baseline`;
+
+  it('does not cache failed image responses, even for versioned URLs', async () => {
+    const res = await fetch(`${base}${runUrl}/image/kneeling.png?size=thumb&v=abc`);
+    expect(res.status).toBe(404);
+    expect(res.headers.get('cache-control')).toBeNull();
+    const full = await fetch(`${base}${runUrl}/source/nope.jpg?size=full&v=abc`);
+    expect(full.status).toBe(404);
+    expect(full.headers.get('cache-control')).toBeNull();
+  });
+
+  it('answers 422 for an image sharp cannot decode, without caching it', async () => {
+    const src = join(tree.root, 'corrupt-src');
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(src, 'arms-crossed.jpg'), 'definitely not a jpeg');
+    const dir = join(tree.runsDir, 'corrupt', '20260101-000000');
+    mkdirSync(dir, { recursive: true });
+    const m = JSON.parse(readFileSync(join(tree.runs.complete, 'manifest.json'), 'utf8'));
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ ...m, sourceDir: src }));
+    const res = await fetch(`${base}/api/runs/corrupt/20260101-000000/source/arms-crossed.jpg?size=view&v=x`);
+    expect(res.status).toBe(422);
+    expect(res.headers.get('cache-control')).toBeNull();
+    expect(((await res.json()) as { error: string }).error).toMatch(/cannot decode/);
+    rmSync(join(tree.runsDir, 'corrupt'), { recursive: true });
+  });
+
+  it('maps malformed %-encoding to 400', async () => {
+    expect(await rawGet('/api/runs/%E0%A4%A/x')).toBe(400);
+  });
+
+  it('rejects requests whose Host is not this server by a loopback name (DNS rebinding)', async () => {
+    const port = (server.address() as AddressInfo).port;
+    expect(await rawGet('/api/folders', { Host: 'evil.example:' + port })).toBe(403);
+    expect(await rawGet('/api/folders', { Host: `127.0.0.1:${port + 1}` })).toBe(403);
+    expect(await rawGet('/api/folders', { Host: '127.0.0.1' })).toBe(403);
+    expect(await rawGet('/api/folders', { Host: `localhost:${port}` })).toBe(200);
+  });
+
+  it('requires application/json for requests that change state', async () => {
+    expect((await raw('POST', '/api/folders', { 'Content-Type': 'text/plain' }, 'x')).status).toBe(415);
+    expect((await raw('POST', '/api/folders', { 'Content-Type': 'application/x-www-form-urlencoded' }, 'a=b')).status).toBe(415);
+    // JSON gets through to routing (no POST routes yet), and bad JSON is a 400 not a 500.
+    expect((await raw('POST', '/api/folders', { 'Content-Type': 'application/json' }, '{}')).status).toBe(404);
+    expect((await raw('POST', '/api/folders', { 'Content-Type': 'application/json' }, '{bad')).status).toBe(400);
+  });
+});
+
+describe('isStale', () => {
+  const base: Liveness = { now: () => Date.parse('2026-12-14T12:00:00Z'), hostname: 'this-mac', pidAlive: () => true };
+  const m = { status: 'running' as const, updatedAt: '2026-12-14T10:00:00Z', pid: 123, hostname: 'this-mac' };
+
+  it('trusts the pid on the same machine, however old the last update', () => {
+    expect(isStale(m, base)).toBe(false);
+    expect(isStale(m, { ...base, pidAlive: () => false })).toBe(true);
+  });
+
+  it('falls back to the update time for another machine or no pid', () => {
+    expect(isStale({ ...m, hostname: 'windows' }, base)).toBe(true);
+    expect(isStale({ ...m, pid: null, updatedAt: '2026-12-14T11:50:00Z' }, base)).toBe(false);
+  });
+
+  it('is never stale unless running', () => {
+    expect(isStale({ ...m, status: 'complete' }, { ...base, pidAlive: () => false })).toBe(false);
+  });
+});
+
+describe('mock tree generator', () => {
+  it('refuses to replace a non-empty folder that is not a mock tree', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vtw-notmock-'));
+    writeFileSync(join(dir, 'precious.txt'), 'keep me');
+    await expect(createMockRuns(dir)).rejects.toThrow(/refusing/);
+    expect(existsSync(join(dir, 'precious.txt'))).toBe(true);
+    rmSync(dir, { recursive: true });
+  });
+
+  it('marks its tree so it can be regenerated', () => {
+    expect(existsSync(join(tree.root, MOCK_MARKER))).toBe(true);
+  });
+});
+
+describe('pidAlive', () => {
+  it('is true for this process and false for a pid that does not exist', async () => {
+    const { pidAlive } = await import('../src/web/runs.ts');
+    expect(pidAlive(process.pid)).toBe(true);
+    const { spawnSync } = await import('node:child_process');
+    const child = spawnSync(process.execPath, ['-e', 'console.log(process.pid)'], { encoding: 'utf8' });
+    expect(pidAlive(Number(child.stdout.trim()))).toBe(false);
   });
 });
