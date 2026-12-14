@@ -2,7 +2,7 @@
 
 For a folder of images, a local vision LLM (Unsloth Studio) describes one aspect of each image, such as the pose. The description is inserted into a prompt template, and ComfyUI renders an image from that prompt. You review the renders and keep the descriptions you like as wildcard lines. See `docs/SPEC.md`.
 
-Milestone A1 is the batch CLI. Every image is rendered portrait, and results go to the filesystem.
+Milestone A1 is the batch CLI: every image is rendered portrait, and results go to the filesystem. Milestone A2 adds a read-only web UI to review one run at a time.
 
 ## Setup
 
@@ -20,6 +20,8 @@ Environment variables (values in `.env` override the shell; at start-up the CLI 
 | `UNSLOTH_API_KEY` | (required) | Studio API key for this account |
 | `UNSLOTH_BASE_URL` | probe `127.0.0.1:8888`, then `:8889` | Skips probing. The tool accepts only a Studio that answers 200 with this key |
 | `COMFY_URL` | `http://192.168.1.84:8189/` | ComfyUI API |
+| `RUNS_DIR` | `runs/` | Where the CLI writes runs and the web UI reads them. Relative to the repo root |
+| `PORT` | `4430` | Web UI port. The server binds 127.0.0.1 only |
 
 ## Usage
 
@@ -62,11 +64,38 @@ The run fails at start-up if the config is invalid. When the tool reads the temp
 
 `filename`, `bucket` (always `portrait` in milestone A), `width` and `height` (source size after EXIF orientation), `status` (`pending` | `ok` | `error`), `raw` (the VLM output), `fragment` (`raw` collapsed to a single line), `prompt` (the full prompt sent to ComfyUI), `image` (the PNG filename, set once saved), `error`, `errorStage`, `finishReason`, `model` (as reported by Studio), `promptId` (the ComfyUI prompt id), `describeMs`, `renderMs`.
 
+## Review UI
+
+```sh
+pnpm dev      # server + Vite with HMR: http://127.0.0.1:4430
+pnpm start    # builds the UI, then serves it
+pnpm dev:mock # pnpm dev on a fresh mock runs tree (no Studio or ComfyUI needed)
+```
+
+`pnpm dev` and `pnpm start` take `--port <n>` and `--runs-dir <dir>`, e.g. `pnpm dev --port 4440`.
+
+- Flow: image folder (`runs/<name>/`) > run (label, start time, status, ok/error/pending counts, model) > run overview (config and a thumbnail grid) > one item.
+- The item page shows the source image beside the generated image, the fragment, and expandable details (final prompt, raw VLM output, error, timings, model). Use <kbd>←</kbd>/<kbd>→</kbd> to move between items, <kbd>Esc</kbd> for the overview, or click the filmstrip.
+- Source images are read from the folder recorded in the manifest. If it has moved or been deleted, the UI shows a placeholder. Images are served as EXIF-rotated JPEG previews (1024 px long edge, 320 px thumbnails); click one to open the original.
+- A run with status `running` is re-read every 3 s. If its manifest hasn't changed for 5 minutes it is shown as `running (stale)`: the process probably stopped, so resume it from the CLI. Manifests from before the `status` field existed also show as stale.
+- Mock data: `pnpm mock-runs [dir]` writes `mock/` (gitignored; replaced each time): a complete run with a describe error, a render error and a truncated output, a running run, an interrupted run, and a run whose source folder is missing.
+
+API (JSON unless noted; run ids are `<folder>/<run>`, items are keyed by run id + source filename):
+
+| | |
+|---|---|
+| `GET /api/folders` | Input folders that have runs |
+| `GET /api/folders/:folder/runs` | Runs, newest first. Unreadable manifests are listed with an `error` |
+| `GET /api/runs/:folder/:run` | Run summary, config snapshot and items (with `key`, `sourceVersion`, `imageVersion`) |
+| `GET /api/runs/:folder/:run/{source,image}/:filename?size=thumb\|view\|full&v=` | Image of an item (JPEG preview, or the original for `full`). Only files the manifest references are served. With `v` (the version from the run detail) the response is cached as immutable |
+
 ## Development
 
 ```sh
 pnpm test        # vitest, no network
-pnpm typecheck
+pnpm typecheck   # server and ui/
 ```
 
 Code layout: `server/src/pipeline.ts` contains `startRun` and `resumeRun`, which report progress through a callback. `server/src/cli.ts` is a thin wrapper over them, so the web server in later milestones can reuse the pipeline. The pipeline gets the services through `server/src/services.ts`, which wraps the Studio and ComfyUI clients. Tests replace these services with fakes.
+
+The web server is `server/src/web/` (`app.ts` routes, `runs.ts` reads the runs tree through `manifest.ts`, `previews.ts` makes cached previews with sharp, `main.ts` starts it). The UI is React + Vite in `ui/` and imports the API types from the server. The mock tree generator is `server/src/mock/`.

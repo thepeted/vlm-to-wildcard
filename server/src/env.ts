@@ -10,6 +10,7 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export interface ServiceSettings {
   comfy: { url: string; workflow: string; pollMs: number; timeoutMs: number };
   studio: { probePorts: number[]; baseUrl: string | null; apiKey: string; contextLength: number; timeoutMs: number; loadTimeoutMs: number };
+  /** Where runs are written and read: `RUNS_DIR` (relative to the repo root) or `runs/`. */
   runsDir: string;
 }
 
@@ -47,6 +48,6 @@ export function serviceSettings(env: NodeJS.ProcessEnv = process.env): ServiceSe
       timeoutMs: 5 * 60_000,
       loadTimeoutMs: 10 * 60_000,
     },
-    runsDir: join(ROOT, 'runs'),
+    runsDir: env.RUNS_DIR ? resolve(ROOT, env.RUNS_DIR) : join(ROOT, 'runs'),
   };
 }

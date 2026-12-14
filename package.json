@@ -9,19 +9,35 @@
   "packageManager": "pnpm@10.13.1",
   "scripts": {
     "run-batch": "tsx server/src/cli.ts",
+    "dev": "tsx watch --clear-screen=false server/src/web/main.ts --dev",
+    "dev:mock": "tsx server/src/mock/cli.ts && tsx watch --clear-screen=false server/src/web/main.ts --dev --mock",
+    "start": "vite build && tsx server/src/web/main.ts",
+    "build": "vite build",
+    "mock-runs": "tsx server/src/mock/cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ui/tsconfig.json --noEmit"
   },
   "dependencies": {
+    "express": "^5.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "sharp": "^0.35.6",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
     "typescript": "~5.8.3",
+    "vite": "^6.4.6",
     "vitest": "^3.2.7"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild", "sharp"]
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "sharp"
+    ]
   }
 }
