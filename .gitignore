@@ -61,3 +61,7 @@ datasets/*
 
 # Local-only Claude instructions
 CLAUDE.local.md
+
+# Tool outputs
+runs/
+outputs/
