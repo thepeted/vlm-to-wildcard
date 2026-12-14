@@ -1,0 +1,11 @@
+{
+  "promptTemplate": "prompts/pose-template.txt",
+  "model": "unsloth/gemma-4-12b-it-GGUF",
+  "instruction": "Describe only the pose of the character in the provided image. Do NOT describe the character's looks, hair color, clothing or background. Use natural language, aim for 50 words.",
+  "temperature": 0.2,
+  "top_p": 0.9,
+  "top_k": 40,
+  "max_tokens": 200,
+  "seed": 7,
+  "renderSeed": 42
+}
