@@ -4,10 +4,12 @@ import { AbortedError } from './abort.ts';
 import { loadConfigFile } from './config.ts';
 import { loadDotEnv, ROOT, serviceSettings, unslothKeySource } from './env.ts';
 import { type ProgressEvent, resumeRun, type RunSummary, startRun } from './pipeline.ts';
+import { resolveInputFolder } from './inputs.ts';
 import { createServices } from './services.ts';
 
 const USAGE = `Usage:
   pnpm run-batch <input-folder> [--config configs/default.json] [--label <label>]
+    (<input-folder> is a path, or the name of a folder in datasets/)
   pnpm run-batch --resume <run-folder>`;
 
 /** pnpm runs scripts from the package root; INIT_CWD is where the user typed the command. */
@@ -90,7 +92,7 @@ async function main(): Promise<number> {
     if (positionals.length !== 1) throw new Error(USAGE);
     const configFile = values.config ? userPath(values.config) : join(ROOT, 'configs', 'default.json');
     const config = loadConfigFile(configFile);
-    summary = await startRun({ ...common, sourceDir: userPath(positionals[0]!), config, configFile, label: values.label ?? null, runsRoot: settings.runsDir });
+    summary = await startRun({ ...common, sourceDir: resolveInputFolder(positionals[0]!, CWD), config, configFile, label: values.label ?? null, runsRoot: settings.runsDir });
   }
   return summary.aborted ? 130 : summary.errors.length ? 2 : 0;
 }

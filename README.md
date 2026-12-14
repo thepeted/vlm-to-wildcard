@@ -34,7 +34,7 @@ Run runs/stock-pose/20261214-140856: 5 to process
 ...
 ```
 
-- Relative paths given to the CLI resolve against the directory you ran the command from.
+- Relative paths given to the CLI resolve against the directory you ran the command from. If `<input-folder>` does not exist there, the CLI tries `datasets/<input-folder>` in the repo, so `pnpm run-batch stock-pose` uses `datasets/stock-pose/`. If neither exists, the error lists both locations tried.
 - Images (jpg, jpeg, png, webp, tif, tiff, avif, gif) are processed in filename order. Other files are listed as skipped. EXIF orientation is applied, and each image is downscaled to a 1024 px long edge before it goes to the VLM.
 - Output goes to `runs/<input-folder-name>/<YYYYMMDD-HHMMSS>[-label]/`. That folder holds one `<image-stem>.png` per image and a `manifest.json`. The tool rewrites the manifest after every item.
 - If an item fails, its error is recorded and the run continues. If the model that answered is not the configured model (another Studio session may have switched it), the item fails. Progress shows `(truncated)` when the VLM stopped at `max_tokens`.
