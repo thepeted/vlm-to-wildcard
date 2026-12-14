@@ -1,0 +1,63 @@
+.claude/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Env / secrets (API keys differ per Unsloth Studio instance)
+.env
+.env.*
+!.env.example
+*.local
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.npm/
+.yarn/cache
+.eslintcache
+*.tsbuildinfo
+dist/
+build/
+.next/
+.nuxt/
+.svelte-kit/
+.vite/
+.parcel-cache/
+.turbo/
+coverage/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Logs
+*.log
+logs/
+
+# Datasets (images, captions, generated wildcards)
+datasets/*
+!datasets/.gitkeep
+
+# Local-only Claude instructions
+CLAUDE.local.md
