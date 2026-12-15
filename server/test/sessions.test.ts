@@ -99,6 +99,16 @@ describe('sessions API', () => {
     expect((await call('GET', '/api/sessions/..%2Fx')).status).toBe(404);
   });
 
+  it('opens a session only by its exact name (no second spelling on a case-insensitive disk)', async () => {
+    await create('foo');
+    expect((await call('GET', '/api/sessions/FOO')).status).toBe(404);
+    expect((await approve('FOO', 'mock-poses', BASE, 'arms-crossed.jpg')).status).toBe(404);
+    expect((await commit('FOO')).status).toBe(404);
+    expect((await create('FOO')).status).toBe(process.platform === 'darwin' ? 409 : 201);
+    expect((await call('GET', '/api/sessions/foo')).status).toBe(200);
+    expect(existsSync(join(outputsDir, 'FOO-portrait.txt'))).toBe(false);
+  });
+
   it('approves finished items only, idempotently; revert removes', async () => {
     await create('s');
     const a = await approve('s', 'mock-poses', BASE, 'arms-crossed.jpg');

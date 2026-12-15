@@ -193,8 +193,19 @@ export class SessionStore {
     return next;
   }
 
+  private async fileNames(): Promise<Set<string>> {
+    try {
+      return new Set(await readdir(this.sessionsDir));
+    } catch {
+      return new Set();
+    }
+  }
+
   private async load(name: string): Promise<Session> {
     if (!isSessionName(name)) throw new SessionError(404, `no session "${name}"`);
+    // Exact-case match against the directory listing: on a case-insensitive file system "FOO" would
+    // otherwise open foo.json under a second name, with its own lock and output file names.
+    if (!(await this.fileNames()).has(`${name}.json`)) throw new SessionError(404, `no session "${name}"`);
     const text = await readText(this.sessionPath(name));
     if (text === null) throw new SessionError(404, `no session "${name}"`);
     let s: Session;
