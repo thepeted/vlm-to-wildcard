@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import type { RunInfo } from './api.ts';
 import { href } from './route.ts';
+import { SessionPicker } from './session.tsx';
 
 /** Fetch on mount (and on `reload`); keeps the last good data while reloading. */
 export function useLoad<T>(load: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; reload: () => void } {
@@ -45,7 +46,10 @@ export function Header({ crumbs, children }: { crumbs: Crumb[]; children?: React
           </span>
         ))}
       </nav>
-      <div className="tools">{children}</div>
+      <div className="tools">
+        {children}
+        <SessionPicker />
+      </div>
     </header>
   );
 }

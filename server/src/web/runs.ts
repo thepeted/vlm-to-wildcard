@@ -251,6 +251,21 @@ export class RunsStore {
   }
 
   /**
+   * What an approval of this item records. Only a finished item can be approved: status ok, with a
+   * fragment and its render still in the run folder (a deleted render is "missing and nothing more").
+   */
+  async approvable(folder: string, run: string, filename: string): Promise<{ folder: string; run: string; filename: string; bucket: ManifestItem['bucket']; fragment: string }> {
+    const m = await this.manifest(folder, run);
+    const item = m.items.find((i) => i.filename === filename);
+    if (!item) throw new HttpError(404, 'no such item');
+    if (item.status !== 'ok' || !item.fragment) throw new HttpError(409, item.status === 'ok' ? 'item has no fragment; it cannot be approved' : `item status is ${item.status}; only finished items can be approved`);
+    if (!item.image || !isSafeName(item.image) || !existsSync(join(this.runsDir, folder, run, item.image))) {
+      throw new HttpError(409, 'generated image is missing from the run folder; it cannot be approved');
+    }
+    return { folder, run, filename, bucket: item.bucket, fragment: item.fragment };
+  }
+
+  /**
    * Path of a file the manifest references for item `filename`: its source image or its generated
    * PNG. Anything not named by the manifest is a 404, so URLs can't reach other files.
    */

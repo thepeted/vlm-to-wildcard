@@ -1,9 +1,16 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { ImageDecodeError, isVariant, PreviewCache, previewEtag } from './previews.ts';
+import { fsRunLookup, SessionError, SessionStore } from '../sessions.ts';
 import { defaultLiveness, HttpError, type Liveness, RunsStore } from './runs.ts';
 
 export interface AppOptions {
   runsDir: string;
+  /** Session files and wildcard outputs (SPEC §7, §8). */
+  outputsDir: string;
+  /** How output file paths are shown in the UI (default: as is). */
+  showPath?: (p: string) => string;
+  /** For tests: the clock used for session timestamps. */
+  now?: () => Date;
   /** For tests: clock, hostname and pid check used for the "stale" flag. */
   liveness?: Partial<Liveness>;
 }
@@ -39,6 +46,7 @@ function jsonOnlyWrites(req: Request, res: Response, next: NextFunction): void {
 export function createApp(opts: AppOptions) {
   const store = new RunsStore(opts.runsDir, { ...defaultLiveness, ...opts.liveness });
   const previews = new PreviewCache();
+  const sessions = new SessionStore(opts.outputsDir, fsRunLookup(opts.runsDir), opts.now, opts.showPath);
   const app = express();
   app.disable('x-powered-by');
   app.use(hostGuard);
@@ -91,6 +99,32 @@ export function createApp(opts: AppOptions) {
     }),
   );
 
+  // Review sessions (A3). Approve and revert are single operations applied to the session file on the
+  // server, so two tabs never overwrite each other.
+  const body = (req: Request) => (req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {});
+  app.get('/api/sessions', h(() => sessions.list()));
+  app.post(
+    '/api/sessions',
+    h(async (req, res) => {
+      const view = await sessions.create(str(body(req).name));
+      res.status(201);
+      return view;
+    }),
+  );
+  app.get('/api/sessions/:name', h((req) => sessions.get(str(req.params.name))));
+  app.post(
+    '/api/sessions/:name/approve',
+    h(async (req) => {
+      const b = body(req);
+      const name = str(req.params.name);
+      await sessions.get(name); // 404 for an unknown session before looking at the run
+      const item = await store.approvable(str(b.folder), str(b.run), str(b.filename));
+      return sessions.approve(name, item);
+    }),
+  );
+  app.post('/api/sessions/:name/revert', h((req) => sessions.revert(str(req.params.name), str(body(req).key))));
+  app.post('/api/sessions/:name/commit', h((req) => sessions.commit(str(req.params.name))));
+
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'not found' });
   });
@@ -98,7 +132,7 @@ export function createApp(opts: AppOptions) {
     const e = err as { status?: unknown; statusCode?: unknown; code?: unknown; message?: string };
     const given = typeof e.status === 'number' ? e.status : typeof e.statusCode === 'number' ? e.statusCode : null;
     const status =
-      err instanceof HttpError ? err.status
+      err instanceof HttpError || err instanceof SessionError ? err.status
       : err instanceof ImageDecodeError ? 422
       : e.code === 'ENOENT' ? 404
       : given !== null && given >= 400 && given < 600 ? given
@@ -107,7 +141,7 @@ export function createApp(opts: AppOptions) {
     if (res.headersSent) return void res.end();
     res.removeHeader('Cache-Control');
     res.removeHeader('ETag');
-    res.status(status).json({ error: status < 500 || err instanceof HttpError ? (e.message ?? String(err)) : 'internal error (see server log)' });
+    res.status(status).json({ error: status < 500 || err instanceof HttpError || err instanceof SessionError ? (e.message ?? String(err)) : 'internal error (see server log)' });
   });
   return app;
 }

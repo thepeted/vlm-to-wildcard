@@ -2,7 +2,7 @@
 
 For a folder of images, a local vision LLM (Unsloth Studio) describes one aspect of each image, such as the pose. The description is inserted into a prompt template, and ComfyUI renders an image from that prompt. You review the renders and keep the descriptions you like as wildcard lines. See `docs/SPEC.md`.
 
-Milestone A1 is the batch CLI: every image is rendered portrait, and results go to the filesystem. Milestone A2 adds a read-only web UI to review one run at a time.
+Milestone A1 is the batch CLI: every image is rendered portrait, and results go to the filesystem. Milestone A2 adds a web UI to review one run at a time. Milestone A3 adds review sessions: approve fragments in the UI and commit them to wildcard files.
 
 ## Setup
 
@@ -21,6 +21,7 @@ Environment variables, set in `.env` or the shell. For `UNSLOTH_*` keys the `.en
 | `UNSLOTH_BASE_URL` | probe `127.0.0.1:8888`, then `:8889` | Skips probing. The tool accepts only a Studio that answers 200 with this key |
 | `COMFY_URL` | `http://192.168.1.84:8189/` | ComfyUI API |
 | `RUNS_DIR` | `runs/` | Where the CLI writes runs and the web UI reads them. Relative to the repo root |
+| `OUTPUTS_DIR` | `outputs/` | Review sessions (`sessions/<name>.json`) and committed wildcard files. Relative to the repo root |
 | `PORT` | `4430` | Web UI port. The server binds 127.0.0.1 only. Set a different `PORT` in each macOS account's `.env` so both accounts can run the UI at once |
 
 ## Usage
@@ -72,7 +73,7 @@ pnpm start    # builds the UI, then serves it
 pnpm dev:mock # pnpm dev on a fresh mock runs tree (no Studio or ComfyUI needed)
 ```
 
-`pnpm dev` and `pnpm start` take `--port <n>` and `--runs-dir <dir>`, e.g. `pnpm dev --port 4440`. `--runs-dir`, like `RUNS_DIR`, is an absolute path or relative to the repo root.
+`pnpm dev` and `pnpm start` take `--port <n>`, `--runs-dir <dir>` and `--outputs-dir <dir>`, e.g. `pnpm dev --port 4440`. The directories, like `RUNS_DIR` and `OUTPUTS_DIR`, are absolute paths or relative to the repo root. `pnpm dev:mock` keeps its sessions and outputs in `mock/outputs/`, which is replaced along with the mock tree.
 
 - Flow: image folder (`runs/<name>/`) > run (label, start time, status, ok/error/pending counts, model) > run overview (config and a thumbnail grid) > one item.
 - The item page shows the source image beside the generated image, the fragment, and expandable details (final prompt, raw VLM output, error, timings, model). Use <kbd>←</kbd>/<kbd>→</kbd> to move between items, <kbd>Esc</kbd> for the overview, or click the filmstrip.
@@ -101,3 +102,10 @@ pnpm typecheck   # server and ui/
 Code layout: `server/src/pipeline.ts` contains `startRun` and `resumeRun`, which report progress through a callback. `server/src/cli.ts` is a thin wrapper over them, so the web server in later milestones can reuse the pipeline. The pipeline gets the services through `server/src/services.ts`, which wraps the Studio and ComfyUI clients. Tests replace these services with fakes.
 
 The web server is `server/src/web/` (`app.ts` routes, `runs.ts` reads the runs tree through `manifest.ts`, `previews.ts` makes cached previews with sharp, `main.ts` starts it). The UI is React + Vite in `ui/` and imports the API types from the server. The mock tree generator is `server/src/mock/`.
+
+## Approvals and wildcard files
+
+- Choose or create a review session in the header (top right). The choice is remembered in this browser. A session can collect approvals from any runs and folders.
+- On an item page, **Approve** (or <kbd>a</kbd>) adds the fragment to the active session, and the same control reverts it. Approved items are marked in the run grid and the filmstrip. Only finished items can be approved: status ok, with a fragment and the render still in the run folder.
+- Click "N approved" in the header to open the session page. It lists the approvals with a revert action on each, and previews the lines each file will get. Click **Commit** to write `outputs/<name>-portrait.txt` (and `-landscape.txt` from milestone B).
+- Commit rewrites the files from the session. Exact duplicates are removed, and lines are ordered by folder, filename, then run. A bucket with no approvals gets no file, and its old file is deleted. Approvals from runs you've deleted are flagged on the session page and dropped at the next commit. The session page shows when the files on disk no longer match the session.

@@ -4,6 +4,7 @@ import { ago, Counts, ErrorBox, Header, StatusBadge, useLoad } from './common.ts
 import { ItemPage } from './ItemPage.tsx';
 import { ItemStatus, RunConfig } from './parts.tsx';
 import { href } from './route.ts';
+import { useSession } from './session.tsx';
 
 /** Re-read a running run's manifest this often; slower when it looks stale (it may still resume). */
 const POLL_MS = 3000;
@@ -88,10 +89,12 @@ function Overview({ run }: { run: RunDetail }) {
 }
 
 function GridCard({ run, item }: { run: RunDetail; item: ItemView }) {
+  const { approved } = useSession();
+  const isApproved = approved.has(item.key);
   const img = fileUrl(run, item, 'image', 'thumb');
   const src = fileUrl(run, item, 'source', 'thumb');
   return (
-    <a className={`gcard s-${item.status}`} href={href.item(run.folder, run.run, item.filename)} title={item.fragment ?? item.error ?? item.filename}>
+    <a className={`gcard s-${item.status}${isApproved ? ' approved' : ''}`} href={href.item(run.folder, run.run, item.filename)} title={item.fragment ?? item.error ?? item.filename}>
       <div className="gthumbs">
         <div className="gsrc">{src ? <img src={src} alt="" loading="lazy" /> : <div className="ph small">no source</div>}</div>
         <div className="gimg">
@@ -105,6 +108,7 @@ function GridCard({ run, item }: { run: RunDetail; item: ItemView }) {
       <div className="gname">
         <ItemStatus item={item} />
         <span className="fname">{item.filename}</span>
+        {isApproved && <span className="badge ok tiny">approved</span>}
       </div>
     </a>
   );

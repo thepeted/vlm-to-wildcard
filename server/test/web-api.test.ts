@@ -20,7 +20,7 @@ beforeAll(async () => {
   mkdirSync(join(tree.runsDir, 'mock-poses', '20261204-000000-broken'));
   writeFileSync(join(tree.runsDir, 'mock-poses', '20261204-000000-broken', 'manifest.json'), '{nope');
   writeFileSync(join(tree.runsDir, 'stray.txt'), 'x');
-  server = createApp({ runsDir: tree.runsDir, liveness: { now: () => NOW.getTime() + 60_000 } }).listen(0, '127.0.0.1');
+  server = createApp({ runsDir: tree.runsDir, outputsDir: join(tree.root, 'outputs'), liveness: { now: () => NOW.getTime() + 60_000 } }).listen(0, '127.0.0.1');
   await new Promise((res) => server.once('listening', res));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -75,7 +75,7 @@ describe('folders and runs', () => {
 
   it('flags a running run without a process record as stale only after STALE_MS', async () => {
     const at = async (mins: number) => {
-      const s = createApp({ runsDir: tree.runsDir, liveness: { now: () => NOW.getTime() + mins * 60_000 } }).listen(0, '127.0.0.1');
+      const s = createApp({ runsDir: tree.runsDir, outputsDir: join(tree.root, 'outputs'), liveness: { now: () => NOW.getTime() + mins * 60_000 } }).listen(0, '127.0.0.1');
       await new Promise((res) => s.once('listening', res));
       const res = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/runs/mock-poses/20261203-110000-live`);
       s.close();
@@ -91,7 +91,7 @@ describe('folders and runs', () => {
   });
 
   it('returns 200 and an empty list when the runs folder does not exist', async () => {
-    const s = createApp({ runsDir: join(tree.root, 'missing') }).listen(0, '127.0.0.1');
+    const s = createApp({ runsDir: join(tree.root, 'missing'), outputsDir: join(tree.root, 'outputs') }).listen(0, '127.0.0.1');
     await new Promise((res) => s.once('listening', res));
     const res = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/folders`);
     expect(await res.json()).toEqual([]);

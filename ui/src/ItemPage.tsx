@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { fileUrl, type ItemView, type RunDetail } from './api.ts';
 import { fmtMs } from './common.tsx';
 import { href, replaceHash } from './route.ts';
-import { ItemStatus, RunConfig } from './parts.tsx';
+import { APPROVE_BUTTON_ID, ApproveButton, ItemStatus, RunConfig } from './parts.tsx';
+import { useSession } from './session.tsx';
 
 /**
  * One item of a run: source and generated image side by side, the fragment, details. Items are
- * identified by `item.key` (run id + source filename); per-item actions (A3: approve/revert) go in
- * the `.actions` slot under the fragment.
+ * identified by `item.key` (run id + source filename), which is also the approval key.
  */
 export function ItemPage({ run, index }: { run: RunDetail; index: number }) {
   const item = run.items[index]!;
@@ -25,6 +25,7 @@ export function ItemPage({ run, index }: { run: RunDetail; index: number }) {
       if (e.key === 'ArrowRight') go(index + 1);
       else if (e.key === 'ArrowLeft') go(index - 1);
       else if (e.key === 'Escape') location.hash = href.run(run.folder, run.run);
+      else if (e.key === 'a') document.getElementById(APPROVE_BUTTON_ID)?.click(); // same rules and feedback as the button
       else return;
       e.preventDefault();
     };
@@ -64,7 +65,7 @@ export function ItemPage({ run, index }: { run: RunDetail; index: number }) {
         )}
         <span className="spacer" />
         <span className="muted small">
-          <kbd>←</kbd> <kbd>→</kbd> navigate · <kbd>Esc</kbd> overview
+          <kbd>←</kbd> <kbd>→</kbd> navigate · <kbd>a</kbd> approve/revert · <kbd>Esc</kbd> overview
         </span>
       </div>
 
@@ -104,8 +105,9 @@ export function ItemPage({ run, index }: { run: RunDetail; index: number }) {
           )}
           <h3>Fragment</h3>
           {item.fragment ? <p className="fragment">{item.fragment}</p> : <p className="muted">No fragment{item.status === 'pending' ? ' yet' : ''}.</p>}
-          {/* A3: approve / revert controls for item.key go here. */}
-          <div className="actions" />
+          <div className="actions">
+            <ApproveButton run={run} item={item} />
+          </div>
           <Details item={item} />
           <RunConfig run={run} />
         </section>
@@ -161,6 +163,7 @@ function Details({ item }: { item: ItemView }) {
 }
 
 function Filmstrip({ run, index }: { run: RunDetail; index: number }) {
+  const session = useSession();
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
     ref.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -174,6 +177,7 @@ function Filmstrip({ run, index }: { run: RunDetail; index: number }) {
             <a href={href.item(run.folder, run.run, it.filename)} onClick={(e) => (e.preventDefault(), replaceHash(href.item(run.folder, run.run, it.filename)))} title={it.filename}>
               {u ? <img src={u} alt="" loading="lazy" /> : <div className="ph small" />}
               <span className={`dot s-${it.status}`} />
+              {session.approved.has(it.key) && <span className="approved-mark" title="Approved">✓</span>}
             </a>
           </li>
         );

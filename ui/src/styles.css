@@ -134,3 +134,27 @@ ul.strip img { width: 100%; height: 100%; object-fit: cover; opacity: 0.75; }
 ul.strip li.cur img, ul.strip a:hover img { opacity: 1; }
 ul.strip .ph { height: 100%; }
 ul.strip .dot { position: absolute; top: 4px; right: 4px; box-shadow: 0 0 0 1px #000; }
+
+/* Review sessions (A3) */
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.approved { background: color-mix(in srgb, var(--ok) 22%, var(--bg3)); border-color: var(--ok); color: var(--ok); }
+button:disabled { opacity: 0.5; cursor: default; }
+input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; }
+select { font: inherit; color: inherit; background: var(--bg3); border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; max-width: 220px; }
+.session-picker { display: inline-flex; gap: 6px; align-items: center; padding-left: 10px; border-left: 1px solid var(--line); }
+.approve { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.okbox { border: 1px solid color-mix(in srgb, var(--ok) 60%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); padding: 8px 10px; border-radius: 6px; margin-bottom: 12px; word-break: break-word; }
+.gcard.approved { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
+ul.strip .approved-mark { position: absolute; left: 3px; bottom: 2px; color: #fff; background: var(--ok); border-radius: 50%; width: 15px; height: 15px; font-size: 10px; line-height: 15px; text-align: center; }
+.session-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; }
+.outputs { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.output { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.output summary { cursor: pointer; }
+.output pre.block { white-space: pre-wrap; max-height: 40vh; overflow: auto; }
+ul.approvals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+ul.approvals li { display: flex; gap: 12px; align-items: flex-start; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+ul.approvals li.gone { opacity: 0.6; border-style: dashed; }
+ul.approvals .athumb { flex: none; width: 72px; height: 96px; display: flex; border-radius: 4px; overflow: hidden; background: #000; }
+ul.approvals .athumb img { width: 100%; height: 100%; object-fit: cover; }
+ul.approvals .abody { flex: 1; min-width: 0; }
+ul.approvals .fragment { font-size: 14px; margin: 6px 0 0; padding: 6px 8px; }

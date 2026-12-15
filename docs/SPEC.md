@@ -18,7 +18,7 @@ For each image:
 
 For each run against the image folder
 4. User reviews the generated images and prompt fragments via a GUI.
-5. Approved prompt fragments added as newlines in a wildcard file.
+5. Approved prompt fragments are written, one per line, to a wildcard file (rewritten on each commit, see §7).
 
 OUTPUTS:
 - one or more plain text files with a prompt fragment (wildcard) on each line.
@@ -80,10 +80,21 @@ A run of the workflow is a single pass over a folder with a given configuration.
 - Approvals belong to a named review session, persisted at `outputs/sessions/<name>.json` so a page reload or server restart loses nothing.
 - Committing a session writes the output file pair (one file per aspect ratio bucket).
 
+### Sessions (decided for milestone A3)
+- A session is not tied to a folder or a run: it can collect approvals from any runs and folders. The active session is global to the UI, chosen in the page header and remembered in the browser. Approve/revert anywhere in the UI applies to it.
+- Sessions are created in the UI with a name; the name is made file-name safe the same way run labels are. The UI has no rename or delete: delete the session file to remove a session.
+- An approval is keyed by `<folder>/<run>/<filename>` and stores a snapshot of the fragment and bucket, plus when it was approved. Commit writes from these snapshots, never by re-reading manifests (a fragment never changes once written; `--resume` only re-renders).
+- Only a finished item can be approved: status `ok`, with a fragment and its render still in the run folder. A completed item of a run still in progress can be approved. An existing approval whose render was later deleted stays, and can be reverted.
+- There is no explicit "reject": an item not approved is rejected. Fragments are not edited in the UI.
+- Approve and revert are single operations applied to the session file by the server, so two browser tabs cannot overwrite each other's changes.
+- The session records `committedAt`. The UI shows whether the files on disk match what a commit would write now (changed since the last commit, or edited by hand).
+
 ## 7. Outputs
 - A wildcard file is a text file with one prompt fragment per line.
-- Committing a session writes `outputs/<name>-portrait.txt` and `outputs/<name>-landscape.txt`. Re-committing the same session overwrites them (the session file is the source of truth). A bucket with no approvals produces no file.
-- Exact duplicate fragments are removed.
+- Committing a session writes `outputs/<name>-portrait.txt` and `outputs/<name>-landscape.txt`. Re-committing the same session overwrites them (the session file is the source of truth). A bucket with no approvals produces no file, and a re-commit deletes that bucket's file left by an earlier commit, so the files always match the session.
+- Files are UTF-8 with LF line endings and a trailing newline. Lines are ordered by input folder, then source filename, then run (oldest first), so re-committing an unchanged session writes identical files.
+- Exact duplicate fragments are removed within each file (the first in that order is kept).
+- Fragments are written as they are. Characters that some wildcard tools treat specially (`{`, `|`, `__`, a leading `#`) are not escaped or checked (§4).
 - The output file pair belongs to a review session, not to an image folder or a given run.
 - Rejected fragments do not need to be retained beyond the review session.
 
@@ -91,7 +102,7 @@ A run of the workflow is a single pass over a folder with a given configuration.
 - Generation run outputs are persisted on disk in the gitignored `runs/` folder.
 - Wildcard output files and session files live in the gitignored `outputs/` folder. The user will port them to other applications supporting the format.
 - Static files should be used - easy deletion of inputs and outputs should be possible for the user via the filesystem.
-- The tool does not support further work on anything the user has deleted: a missing source image or render is shown as missing and nothing more, and approvals belonging to a deleted run are dropped from the session.
+- The tool does not support further work on anything the user has deleted: a missing source image or render is shown as missing and nothing more, and approvals belonging to a deleted run are dropped from the session. A run counts as deleted when its `manifest.json` is gone. Such approvals are flagged in the session page, left out of what a commit writes, and removed from the session file at the next commit.
 
 ## 9. Environment & Infrastructure
 - The ports and API keys for Comfy and Unsloth (where required) will vary per account on this Mac - make them easily configurable via env vars and/or config files.

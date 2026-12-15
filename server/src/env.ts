@@ -12,6 +12,8 @@ export interface ServiceSettings {
   studio: { probePorts: number[]; baseUrl: string | null; apiKey: string; contextLength: number; timeoutMs: number; loadTimeoutMs: number };
   /** Where runs are written and read: `RUNS_DIR` (relative to the repo root) or `runs/`. */
   runsDir: string;
+  /** Session files and wildcard outputs: `OUTPUTS_DIR` (relative to the repo root) or `outputs/`. */
+  outputsDir: string;
 }
 
 let envLoaded = false;
@@ -39,7 +41,7 @@ export function applyDotEnv(parsed: Record<string, string | undefined>, env: Nod
   }
 }
 
-/** RUNS_DIR and --runs-dir: absolute, or relative to the repo root. */
+/** RUNS_DIR, OUTPUTS_DIR, --runs-dir and --outputs-dir: absolute, or relative to the repo root. */
 export const resolveRunsDir = (p: string) => resolve(ROOT, p);
 
 let apiKeySource: string | null = null;
@@ -61,5 +63,6 @@ export function serviceSettings(env: NodeJS.ProcessEnv = process.env): ServiceSe
       loadTimeoutMs: 10 * 60_000,
     },
     runsDir: env.RUNS_DIR ? resolveRunsDir(env.RUNS_DIR) : join(ROOT, 'runs'),
+    outputsDir: env.OUTPUTS_DIR ? resolveRunsDir(env.OUTPUTS_DIR) : join(ROOT, 'outputs'),
   };
 }
