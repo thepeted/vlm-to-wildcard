@@ -23,7 +23,7 @@ For each run against the image folder
 OUTPUTS:
 - one or more plain text files with a prompt fragment (wildcard) on each line.
 
-A run of the workflow is a single pass over a folder with a given configuration.  Multiple runs over the same folder can be combined in the GUI for comparison (milestone E) and any number of resulting prompt fragments for a single image can be taken forward to the wildcard file.
+A run of the workflow is a single pass over a folder with a given configuration.  Multiple runs over the same folder can be combined in the GUI for comparison (milestone D) and any number of resulting prompt fragments for a single image can be taken forward to the wildcard file.
 
 ## 3. Inputs
 - Input folders may be at any path; `datasets/<name>/` (gitignored) is the conventional location.
@@ -41,6 +41,7 @@ A run of the workflow is a single pass over a folder with a given configuration.
 - VLM settings (see §4): `model`, `systemPrompt` (optional), `instruction` (required), `temperature`, `top_p`, `top_k`, `max_tokens`, `seed` (optional).
 - `renderSeed`: ComfyUI KSampler seed, default 42. Kept identical across runs so comparisons are fair.
 - An optional run `label`.
+- Configs and prompt template files live in `configs/` by convention and are passed to the CLI with `--config`.
 - Defaults are taken from the best-performing method in `~/dev/pose-vision-to-prompt`.
 
 ## 4. VLM Description Step
@@ -70,12 +71,12 @@ A run of the workflow is a single pass over a folder with a given configuration.
 - Each run folder contains `manifest.json` and the generated PNGs. The manifest holds: a snapshot of the run config, the source folder path, and one entry per source image (filename, bucket, raw VLM output, fragment, final prompt, image file, status, error).
 - The manifest is written after every item, so an interrupted run loses nothing.
 - `--resume <run>` retries only items that are missing or errored.
-- A run folder can be deleted by the user manually in the file system.
 
 ## 6. Review & Approval
 - Review is via a GUI: a page for each input image alongside the generated prompt fragment and the generated image.
-- Milestones A-D review a single run at a time. From milestone E, multiple runs with the same source folder can be selected and shown side by side, with their config differences visible.
+- Milestones A-C review a single run at a time. From milestone D, multiple runs with the same source folder can be selected and shown side by side, with their config differences visible.
 - For each generated item a user can approve the result. Previously approved results can be reverted. Multiple approvals per source image are allowed.
+- A run still in progress is listed and reviewable, showing only the items completed so far.
 - Approvals belong to a named review session, persisted at `outputs/sessions/<name>.json` so a page reload or server restart loses nothing.
 - Committing a session writes the output file pair (one file per aspect ratio bucket).
 
@@ -90,6 +91,7 @@ A run of the workflow is a single pass over a folder with a given configuration.
 - Generation run outputs are persisted on disk in the gitignored `runs/` folder.
 - Wildcard output files and session files live in the gitignored `outputs/` folder. The user will port them to other applications supporting the format.
 - Static files should be used - easy deletion of inputs and outputs should be possible for the user via the filesystem.
+- The tool does not support further work on anything the user has deleted: a missing source image or render is shown as missing and nothing more, and approvals belonging to a deleted run are dropped from the session.
 
 ## 9. Environment & Infrastructure
 - The ports and API keys for Comfy and Unsloth (where required) will vary per account on this Mac - make them easily configurable via env vars and/or config files.
@@ -97,11 +99,10 @@ A run of the workflow is a single pass over a folder with a given configuration.
 - Windows file mounting is not required - the HTTP API is enough.
 
 ## 10. Interface
-- CLI invocation with configuration via JSON is acceptable for invoking the VLM runs.
+- Runs are started only from the CLI, configured by a JSON file (see §3). The web GUI does not configure or start runs.
 - Output progress during a run - at least progress and any errors encountered.
 - Review (including selection of what runs to review) and manipulation of the wildcard files is conducted via a Web GUI.
 - Likely UI flow is select image folder > select runs for an image folder > make selections > commit selections to file.
-- Milestone D: the web server invokes the same pipeline as the CLI, one run at a time, streaming progress to the UI. The config form edits the same JSON schema; configs can be saved as presets in `configs/`.
 
 ## 11. Tech Approach
 - See `~/dev/pose-vision-to-prompt` - use the stack there as the starting point.
@@ -120,15 +121,19 @@ B: multiple aspect ratio
 1-3 from A with (portrait + landscape)
 
 C: skip image as source (operate on existing wildcard files generated by other tools).
-- Input is a wildcard `.txt` file plus `--orientation portrait|landscape`. Each line is used directly as the fragment (VLM step skipped); items are keyed by line number. The review page shows the source line in place of the source image.
+- The input files come from other tools. Feeding this tool's own outputs back in is not an intended use case, and nothing needs to support it.
+- Input is a wildcard `.txt` file plus `--orientation portrait|landscape`. Each line is used directly as the fragment (VLM step skipped; the config's VLM settings are not required and are ignored); items are keyed by line number. Blank lines are skipped but do not change the numbering.
+- Every item takes its bucket from `--orientation`.
+- Runs are stored at `runs/<wildcard-file-name>/<YYYYMMDD-HHMMSS>[-label]/`, where the name keeps the `.txt` extension (e.g. `runs/poses.txt/`) so it cannot collide with an image folder of the same name.
+- The manifest records the source file path in place of the folder path, and each entry holds the line number and source line in place of the filename (raw VLM output is absent).
+- The review page shows the source line in place of the source image.
+- In milestone D, runs over the same wildcard file are lined up by line number. Editing the file between runs is not supported: lines are matched by number only.
 
-D: configure and trigger runs via UI
-
-E: combine multiple configurations for comparison and wildcard selection
+D: combine multiple configurations for comparison and wildcard selection
 
 ### Stretch goals
 
-F: preprocess input images (eg: to remove distractions, strip person likeness, segmentation, crop)
+E: preprocess input images (eg: to remove distractions, strip person likeness, segmentation, crop)
 
 ## 14. Open Questions
 - None currently.
